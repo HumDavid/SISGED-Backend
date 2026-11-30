@@ -10,7 +10,7 @@ class CourseAlreadyExists(Exception):
 
 
 def list_courses() -> list[dict]:
-    return sorted(repository.list_courses(), key=lambda course: course["nome"])
+    return sorted(repository.list_courses(), key=lambda course: course["name"])
 
 def get_course(course_id: UUID) -> dict:
     course = repository.find_course_by_id(course_id)
