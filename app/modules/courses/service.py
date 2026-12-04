@@ -1,28 +1,49 @@
+from typing import Optional
 from uuid import UUID
-from . import repository
+from fastapi import HTTPException, status
 
-class CourseNotFound(Exception):
-    pass
-
-
-class CourseAlreadyExists(Exception):
-    pass
+from app.modules.courses.repository import CursoRepository
+from app.modules.courses.schemas import CursoOut
 
 
-def list_courses() -> list[dict]:
-    return sorted(repository.list_courses(), key=lambda course: course["name"])
+class CursoService:
+    def __init__(self, repository: CursoRepository):
+        self.repository = repository
 
-def get_course(course_id: UUID) -> dict:
-    course = repository.find_course_by_id(course_id)
-    if course is None: 
-        raise CourseNotFound()
-    return course
+    def listar_cursos(
+        self, id: Optional[UUID] = None, nome: Optional[str] = None
+    ) -> list[CursoOut] | CursoOut:
+        if id is not None:
+            curso = self.repository.buscar_por_id(id)
+            if not curso:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Curso não encontrado.",
+                )
+            return CursoOut(**curso)
 
-def create_course(name:str) -> dict:
-    if repository.find_course_by_name(name) is not None:
-        raise CourseAlreadyExists() 
-    return repository.create_course(name)
+        if nome:
+            cursos = self.repository.buscar_por_nome(nome)
+            return [CursoOut(**c) for c in cursos]
 
-def delete_course(course_id: UUID) -> None:
-    get_course(course_id)
-    return repository.delete_course(course_id)
+        cursos = self.repository.listar_todos()
+        return [CursoOut(**c) for c in cursos]
+
+    def cadastrar_curso(self, nome: str, codigo: str) -> CursoOut:
+        if self.repository.buscar_por_codigo(codigo):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Já existe um curso cadastrado com o código '{codigo.upper()}'.",
+            )
+
+        curso_criado = self.repository.criar(nome=nome, codigo=codigo)
+        return CursoOut(**curso_criado)
+
+    def deletar_curso(self, id: UUID) -> None:
+        curso = self.repository.buscar_por_id(id)
+        if not curso:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Curso não encontrado.",
+            )
+        self.repository.deletar(id)
