@@ -1,0 +1,103 @@
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, status
+
+from app.core.database import supabase
+from app.modules.flows.repository import FlowRepository
+from app.modules.flows.schemas import (
+    FlowCreate,
+    FlowDisciplineAreaCreate,
+    FlowDisciplineCreate,
+    FlowDisciplineUpdate,
+    FlowOut,
+    FlowUpdate,
+    PrerequisiteCreate,
+)
+from app.modules.flows.service import FlowService
+from app.modules.perfis.router import get_current_user
+
+router = APIRouter(prefix="/fluxos", tags=["Fluxos curriculares"])
+
+
+def get_flow_service() -> FlowService:
+    return FlowService(FlowRepository(supabase))
+
+
+@router.get("", response_model=list[FlowOut])
+def list_flows(current_user=Depends(get_current_user), service: FlowService = Depends(get_flow_service)):
+    return service.list_flows(UUID(current_user.id))
+
+
+@router.post("", response_model=FlowOut, status_code=status.HTTP_201_CREATED)
+def create_flow(payload: FlowCreate, current_user=Depends(get_current_user), service: FlowService = Depends(get_flow_service)):
+    return service.create_flow(UUID(current_user.id), payload.nome, payload.max_creditos_semestre, payload.eh_modelo_base)
+
+
+@router.get("/meu-fluxo", response_model=FlowOut)
+def get_my_flow(current_user=Depends(get_current_user), service: FlowService = Depends(get_flow_service)):
+    return service.get_my_flow(UUID(current_user.id))
+
+
+@router.get("/catalogo/disciplinas")
+def list_discipline_catalog(current_user=Depends(get_current_user), service: FlowService = Depends(get_flow_service)):
+    return service.list_discipline_catalog(UUID(current_user.id))
+
+
+@router.get("/catalogo/areas")
+def list_interest_areas(current_user=Depends(get_current_user), service: FlowService = Depends(get_flow_service)):
+    return service.list_interest_areas(UUID(current_user.id))
+
+
+@router.get("/{flow_id}", response_model=FlowOut)
+def get_flow(flow_id: UUID, current_user=Depends(get_current_user), service: FlowService = Depends(get_flow_service)):
+    return service.get_flow(UUID(current_user.id), flow_id)
+
+
+@router.patch("/{flow_id}", response_model=FlowOut)
+def update_flow(flow_id: UUID, payload: FlowUpdate, current_user=Depends(get_current_user), service: FlowService = Depends(get_flow_service)):
+    return service.update_flow(UUID(current_user.id), flow_id, payload.model_dump(exclude_unset=True))
+
+
+@router.post("/{flow_id}/disciplinas", response_model=FlowOut, status_code=status.HTTP_201_CREATED)
+def add_discipline(flow_id: UUID, payload: FlowDisciplineCreate, current_user=Depends(get_current_user), service: FlowService = Depends(get_flow_service)):
+    return service.add_discipline(UUID(current_user.id), flow_id, payload.disciplina_id, payload.semestre, payload.tipo)
+
+
+@router.patch("/{flow_id}/disciplinas/{flow_discipline_id}", response_model=FlowOut)
+def update_discipline(flow_id: UUID, flow_discipline_id: UUID, payload: FlowDisciplineUpdate, current_user=Depends(get_current_user), service: FlowService = Depends(get_flow_service)):
+    return service.update_discipline(UUID(current_user.id), flow_id, flow_discipline_id, payload.model_dump(exclude_unset=True))
+
+
+@router.delete("/{flow_id}/disciplinas/{flow_discipline_id}", response_model=FlowOut)
+def delete_discipline(flow_id: UUID, flow_discipline_id: UUID, current_user=Depends(get_current_user), service: FlowService = Depends(get_flow_service)):
+    return service.delete_discipline(UUID(current_user.id), flow_id, flow_discipline_id)
+
+
+@router.post("/{flow_id}/disciplinas/{flow_discipline_id}/pre-requisitos", response_model=FlowOut, status_code=status.HTTP_201_CREATED)
+def add_prerequisite(flow_id: UUID, flow_discipline_id: UUID, payload: PrerequisiteCreate, current_user=Depends(get_current_user), service: FlowService = Depends(get_flow_service)):
+    return service.add_prerequisite(UUID(current_user.id), flow_id, flow_discipline_id, payload.requisito_id)
+
+
+@router.delete("/{flow_id}/disciplinas/{flow_discipline_id}/pre-requisitos/{prerequisite_id}", response_model=FlowOut)
+def delete_prerequisite(flow_id: UUID, flow_discipline_id: UUID, prerequisite_id: UUID, current_user=Depends(get_current_user), service: FlowService = Depends(get_flow_service)):
+    return service.delete_prerequisite(UUID(current_user.id), flow_id, flow_discipline_id, prerequisite_id)
+
+
+@router.post("/{flow_id}/disciplinas/{flow_discipline_id}/areas", response_model=FlowOut, status_code=status.HTTP_201_CREATED)
+def add_discipline_area(flow_id: UUID, flow_discipline_id: UUID, payload: FlowDisciplineAreaCreate, current_user=Depends(get_current_user), service: FlowService = Depends(get_flow_service)):
+    return service.add_discipline_area(UUID(current_user.id), flow_id, flow_discipline_id, payload.area_id)
+
+
+@router.delete("/{flow_id}/disciplinas/{flow_discipline_id}/areas/{area_id}", response_model=FlowOut)
+def delete_discipline_area(flow_id: UUID, flow_discipline_id: UUID, area_id: UUID, current_user=Depends(get_current_user), service: FlowService = Depends(get_flow_service)):
+    return service.delete_discipline_area(UUID(current_user.id), flow_id, flow_discipline_id, area_id)
+
+
+@router.post("/{flow_id}/publicar", response_model=FlowOut)
+def publish_flow(flow_id: UUID, current_user=Depends(get_current_user), service: FlowService = Depends(get_flow_service)):
+    return service.publish_flow(UUID(current_user.id), flow_id)
+
+
+@router.post("/{flow_id}/arquivar", response_model=FlowOut)
+def archive_flow(flow_id: UUID, current_user=Depends(get_current_user), service: FlowService = Depends(get_flow_service)):
+    return service.archive_flow(UUID(current_user.id), flow_id)
