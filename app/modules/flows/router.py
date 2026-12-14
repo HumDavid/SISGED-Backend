@@ -5,6 +5,9 @@ from fastapi import APIRouter, Depends, status
 from app.core.database import supabase
 from app.modules.flows.repository import FlowRepository
 from app.modules.flows.schemas import (
+    DisciplineCatalogOut,
+    DisciplineCreate,
+    DisciplineUpdate,
     FlowCreate,
     FlowDisciplineAreaCreate,
     FlowDisciplineCreate,
@@ -40,6 +43,21 @@ def get_my_flow(current_user=Depends(get_current_user), service: FlowService = D
 @router.get("/catalogo/disciplinas")
 def list_discipline_catalog(current_user=Depends(get_current_user), service: FlowService = Depends(get_flow_service)):
     return service.list_discipline_catalog(UUID(current_user.id))
+
+
+@router.post("/catalogo/disciplinas", response_model=DisciplineCatalogOut, status_code=status.HTTP_201_CREATED)
+def create_catalog_discipline(payload: DisciplineCreate, current_user=Depends(get_current_user), service: FlowService = Depends(get_flow_service)):
+    return service.create_catalog_discipline(UUID(current_user.id), payload.model_dump())
+
+
+@router.patch("/catalogo/disciplinas/{discipline_id}", response_model=DisciplineCatalogOut)
+def update_catalog_discipline(discipline_id: UUID, payload: DisciplineUpdate, current_user=Depends(get_current_user), service: FlowService = Depends(get_flow_service)):
+    return service.update_catalog_discipline(UUID(current_user.id), discipline_id, payload.model_dump(exclude_none=True))
+
+
+@router.delete("/catalogo/disciplinas/{discipline_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_catalog_discipline(discipline_id: UUID, current_user=Depends(get_current_user), service: FlowService = Depends(get_flow_service)):
+    service.delete_catalog_discipline(UUID(current_user.id), discipline_id)
 
 
 @router.get("/catalogo/areas")

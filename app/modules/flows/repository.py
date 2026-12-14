@@ -91,6 +91,39 @@ class FlowRepository:
         )
         return self._first(response)
 
+    def create_discipline(self, data: dict) -> dict:
+        response = self._execute(
+            self.db.table("disciplinas").insert(data),
+            "Erro ao criar disciplina",
+        )
+        return self._first(response)
+
+    def update_discipline(self, discipline_id: UUID, data: dict) -> Optional[dict]:
+        response = self._execute(
+            self.db.table("disciplinas").update(data).eq("id", str(discipline_id)),
+            "Erro ao atualizar disciplina",
+        )
+        return self._first(response)
+
+    def delete_discipline(self, discipline_id: UUID) -> None:
+        self._execute(
+            self.db.table("disciplinas").delete().eq("id", str(discipline_id)),
+            "Erro ao excluir disciplina",
+        )
+
+    def list_flows_using_discipline(self, discipline_id: UUID) -> list[dict]:
+        links = self._many(self._execute(
+            self.db.table("fluxo_disciplinas").select("fluxo_id").eq("disciplina_id", str(discipline_id)),
+            "Erro ao consultar uso da disciplina",
+        ))
+        if not links:
+            return []
+        response = self._execute(
+            self.db.table("fluxos").select("nome,status").in_("id", [link["fluxo_id"] for link in links]),
+            "Erro ao consultar uso da disciplina",
+        )
+        return self._many(response)
+
     # Association between a flow and a discipline
     def list_flow_disciplines(self, flow_id: UUID) -> list[dict]:
         response = self._execute(

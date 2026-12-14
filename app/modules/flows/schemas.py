@@ -1,7 +1,7 @@
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 FlowStatus = Literal["RASCUNHO", "PUBLICADO", "ARQUIVADO"]
@@ -82,11 +82,38 @@ class FlowOut(BaseModel):
     criado_por_id: UUID | None = None
 
 
+class DisciplineCreate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    codigo: str = Field(..., min_length=2, max_length=20)
+    nome: str = Field(..., min_length=3, max_length=150)
+    creditos: int = Field(default=4, ge=1, le=40)
+
+    @field_validator("codigo")
+    @classmethod
+    def uppercase_code(cls, value: str) -> str:
+        return value.upper()
+
+
+class DisciplineUpdate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    codigo: str | None = Field(default=None, min_length=2, max_length=20)
+    nome: str | None = Field(default=None, min_length=3, max_length=150)
+    creditos: int | None = Field(default=None, ge=1, le=40)
+
+    @field_validator("codigo")
+    @classmethod
+    def uppercase_code(cls, value: str | None) -> str | None:
+        return value.upper() if value else value
+
+
 class DisciplineCatalogOut(BaseModel):
     id: UUID
     curso_id: UUID
+    codigo: str
     nome: str
-    creditos: int | None = None
+    creditos: int
 
 
 class InterestAreaOut(BaseModel):

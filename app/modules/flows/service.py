@@ -122,6 +122,43 @@ class FlowService:
         profile = self._require_coordinator(user_id)
         return self.repository.list_course_disciplines(UUID(profile["curso_id"]))
 
+    def _require_course_discipline(self, user_id: UUID, discipline_id: UUID) -> dict:
+        profile = self._require_coordinator(user_id)
+        discipline = self.repository.get_discipline(discipline_id)
+        if not discipline or str(discipline.get("curso_id")) != str(profile["curso_id"]):
+            raise HTTPException(status_code=404, detail="Disciplina não encontrada no catálogo do curso.")
+        return discipline
+
+    def create_catalog_discipline(self, user_id: UUID, data: dict) -> dict:
+        profile = self._require_coordinator(user_id)
+        return self.repository.create_discipline({**data, "curso_id": str(profile["curso_id"])})
+
+    def update_catalog_discipline(self, user_id: UUID, discipline_id: UUID, data: dict) -> dict:
+        discipline = self._require_course_discipline(user_id, discipline_id)
+        changes = {key: value for key, value in data.items() if value != discipline.get(key)}
+        if changes.get("codigo", "").upper() == discipline["codigo"].upper():
+            changes.pop("codigo", None)
+        if not changes:
+            return discipline
+
+        # Publicados e arquivados são imutáveis: só o nome (correção de texto) pode mudar.
+        if changes.keys() & {"codigo", "creditos"}:
+            locked = [f["nome"] for f in self.repository.list_flows_using_discipline(discipline_id) if f["status"] != "RASCUNHO"]
+            if locked:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Código e créditos não podem mudar: a disciplina está em fluxo publicado ou arquivado ({', '.join(locked)}).",
+                )
+        return self.repository.update_discipline(discipline_id, changes)
+
+    def delete_catalog_discipline(self, user_id: UUID, discipline_id: UUID) -> None:
+        self._require_course_discipline(user_id, discipline_id)
+        flows = self.repository.list_flows_using_discipline(discipline_id)
+        if flows:
+            names = ", ".join(f["nome"] for f in flows)
+            raise HTTPException(status_code=409, detail=f"A disciplina está em uso nos fluxos: {names}.")
+        self.repository.delete_discipline(discipline_id)
+
     def list_interest_areas(self, user_id: UUID):
         profile = self._require_coordinator(user_id)
         return self.repository.list_course_areas(UUID(profile["curso_id"]))
