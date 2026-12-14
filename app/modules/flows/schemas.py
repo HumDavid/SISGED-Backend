@@ -12,6 +12,7 @@ class FlowCreate(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
 
     nome: str = Field(..., min_length=3, max_length=150)
+    ingresso: str = Field(..., pattern=r"^\d{4}\.[12]$")
     max_creditos_semestre: int = Field(default=24, ge=1, le=100)
     eh_modelo_base: bool = False
 
@@ -76,6 +77,9 @@ class FlowOut(BaseModel):
     disciplinas: list[FlowDisciplineOut] = Field(default_factory=list)
 
     model_config = ConfigDict(from_attributes=True)
+    
+    ingresso: str
+    criado_por_id: UUID | None = None
 
 
 class DisciplineCatalogOut(BaseModel):

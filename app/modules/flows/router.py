@@ -30,8 +30,7 @@ def list_flows(current_user=Depends(get_current_user), service: FlowService = De
 
 @router.post("", response_model=FlowOut, status_code=status.HTTP_201_CREATED)
 def create_flow(payload: FlowCreate, current_user=Depends(get_current_user), service: FlowService = Depends(get_flow_service)):
-    return service.create_flow(UUID(current_user.id), payload.nome, payload.max_creditos_semestre, payload.eh_modelo_base)
-
+    return service.create_flow(UUID(current_user.id), payload.nome, payload.ingresso, payload.max_creditos_semestre, payload.eh_modelo_base)
 
 @router.get("/meu-fluxo", response_model=FlowOut)
 def get_my_flow(current_user=Depends(get_current_user), service: FlowService = Depends(get_flow_service)):

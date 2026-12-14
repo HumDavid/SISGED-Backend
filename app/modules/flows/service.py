@@ -97,12 +97,13 @@ class FlowService:
             raise HTTPException(status_code=404, detail="Não há fluxo curricular vinculado ao aluno.")
         return self.get_flow(user_id, UUID(profile["fluxo_id"]))
 
-    def create_flow(self, user_id: UUID, name: str, max_credits: int, is_base: bool) -> FlowOut:
+    def create_flow(self, user_id: UUID, name: str, ingresso: str, max_credits: int, is_base: bool) -> FlowOut:
         profile = self._require_coordinator(user_id)
         created = self.repository.create_flow({
             "curso_id": str(profile["curso_id"]),
-            "coordenador_id": str(user_id),
+            "criado_por_id": str(user_id),
             "nome": name,
+            "ingresso": ingresso,
             "status": "RASCUNHO",
             "eh_modelo_base": is_base,
             "max_creditos_semestre": max_credits,
