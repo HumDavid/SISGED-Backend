@@ -82,10 +82,23 @@ def cadastrar_coordenador(
     payload: CriarPerfilCoordenadorRequest,
     service: PerfilService = Depends(get_perfil_service),
 ):
-    """Cadastra um novo Coordenador no Auth e cria seu perfil aguardando aprovação."""
+    """Cadastra um novo Coordenador no Auth e cria seu perfil já aprovado."""
     return service.criar_perfil_coordenador(
         email=payload.email,
         senha=payload.senha,
         nome=payload.nome,
         curso_id=payload.curso_id,
+    )
+
+
+@router.delete("/perfis/{perfil_id}", status_code=status.HTTP_204_NO_CONTENT)
+def deletar_perfil(
+    perfil_id: UUID,
+    current_user=Depends(get_current_user),
+    service: PerfilService = Depends(get_perfil_service),
+):
+    """Exclui o próprio perfil ou, se for coordenador, o de um aluno do seu curso."""
+    service.deletar_perfil(
+        solicitante_id=UUID(current_user.id),
+        perfil_id=perfil_id,
     )

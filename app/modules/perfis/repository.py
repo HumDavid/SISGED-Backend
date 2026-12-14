@@ -57,6 +57,20 @@ class PerfilRepository:
                 detail=f"Erro ao consultar fluxo no banco: {exc.message}",
             )
 
+    def aprovar_perfil(self, perfil_id: UUID) -> Optional[dict]:
+        response = (
+            self.db.table("perfis")
+            .update({"aprovado": True})
+            .eq("id", str(perfil_id))
+            .execute()
+        )
+        return response.data[0] if response and response.data else None
+
+    def deletar_usuario(self, perfil_id: UUID) -> None:
+        """Remove o usuário do Auth e o perfil (caso o banco não apague em cascata)."""
+        self.db.auth.admin.delete_user(str(perfil_id))
+        self.db.table("perfis").delete().eq("id", str(perfil_id)).execute()
+
     def criar_usuario_auth(
         self,
         email: str,
