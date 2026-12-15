@@ -9,6 +9,7 @@ from app.modules.flows.schemas import (
     DisciplineCreate,
     DisciplineUpdate,
     FlowCreate,
+    FlowDuplicate,
     FlowDisciplineAreaCreate,
     FlowDisciplineCreate,
     FlowDisciplineUpdate,
@@ -63,6 +64,16 @@ def delete_catalog_discipline(discipline_id: UUID, current_user=Depends(get_curr
 @router.get("/catalogo/areas")
 def list_interest_areas(current_user=Depends(get_current_user), service: FlowService = Depends(get_flow_service)):
     return service.list_interest_areas(UUID(current_user.id))
+
+
+@router.post("/{flow_id}/duplicar", response_model=FlowOut, status_code=status.HTTP_201_CREATED)
+def duplicate_flow(flow_id: UUID, payload: FlowDuplicate, current_user=Depends(get_current_user), service: FlowService = Depends(get_flow_service)):
+    return service.duplicate_flow(UUID(current_user.id), flow_id, payload.nome, payload.ingresso)
+
+
+@router.delete("/{flow_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_flow(flow_id: UUID, current_user=Depends(get_current_user), service: FlowService = Depends(get_flow_service)):
+    service.delete_flow(UUID(current_user.id), flow_id)
 
 
 @router.get("/{flow_id}", response_model=FlowOut)

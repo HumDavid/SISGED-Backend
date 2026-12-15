@@ -114,6 +114,55 @@ class FlowService:
         })
         return self._build_flow(created)
 
+    def duplicate_flow(self, user_id: UUID, flow_id: UUID, name: str, ingresso: str) -> FlowOut:
+        """Cria uma nova versão em rascunho copiando disciplinas, pré-requisitos e áreas."""
+        profile, source = self._require_flow_access(user_id, flow_id, coordinator_only=True)
+        new_flow = self.repository.create_flow({
+            "curso_id": str(profile["curso_id"]),
+            "criado_por_id": str(user_id),
+            "nome": name,
+            "ingresso": ingresso,
+            "status": "RASCUNHO",
+            "eh_modelo_base": bool(source.get("eh_modelo_base", False)),
+            "fluxo_origem_id": str(flow_id),
+            "max_creditos_semestre": source["max_creditos_semestre"],
+        })
+        new_flow_id = UUID(new_flow["id"])
+        id_map: dict[str, str] = {}
+        try:
+            for item in self.repository.list_flow_disciplines(flow_id):
+                created = self.repository.add_flow_discipline({
+                    "fluxo_id": str(new_flow_id),
+                    "disciplina_id": item["disciplina_id"],
+                    "semestre": item["semestre"],
+                    "tipo": item["tipo"],
+                })
+                id_map[str(item["id"])] = str(created["id"])
+
+            for item in self.repository.list_flow_disciplines(flow_id):
+                new_item_id = id_map[str(item["id"])]
+                for area in self.repository.list_discipline_areas(UUID(item["id"])):
+                    self.repository.add_discipline_area(UUID(new_item_id), UUID(area["id"]))
+
+            for relation in self.repository.list_prerequisites(flow_id):
+                target = id_map.get(str(relation["fluxo_disciplina_id"]))
+                prerequisite = id_map.get(str(relation["requisito_id"]))
+                if target and prerequisite:
+                    self.repository.add_prerequisite(new_flow_id, UUID(target), UUID(prerequisite))
+        except Exception:
+            # Evita deixar cópias incompletas se alguma relação falhar.
+            try:
+                self.repository.delete_flow(new_flow_id)
+            except Exception:
+                pass
+            raise
+        return self._build_flow(new_flow)
+
+    def delete_flow(self, user_id: UUID, flow_id: UUID) -> None:
+        _, flow = self._require_flow_access(user_id, flow_id, coordinator_only=True)
+        self._require_draft(flow)
+        self.repository.delete_flow(flow_id)
+
     def update_flow(self, user_id: UUID, flow_id: UUID, data: dict) -> FlowOut:
         _, flow = self._require_flow_access(user_id, flow_id, coordinator_only=True)
         self._require_draft(flow)

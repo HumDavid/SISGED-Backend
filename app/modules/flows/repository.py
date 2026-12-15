@@ -73,6 +73,12 @@ class FlowRepository:
         )
         return self._first(response)
 
+    def delete_flow(self, flow_id: UUID) -> None:
+        self._execute(
+            self.db.table("fluxos").delete().eq("id", str(flow_id)),
+            "Erro ao excluir fluxo curricular",
+        )
+
     def update_flow(self, flow_id: UUID, data: dict) -> Optional[dict]:
         response = self._execute(
             self.db.table("fluxos").update(data).eq("id", str(flow_id)).select("*"),

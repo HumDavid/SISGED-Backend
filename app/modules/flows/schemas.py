@@ -17,6 +17,13 @@ class FlowCreate(BaseModel):
     eh_modelo_base: bool = False
 
 
+class FlowDuplicate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    nome: str = Field(..., min_length=3, max_length=150)
+    ingresso: str = Field(..., pattern=r"^\d{4}\.[12]$")
+
+
 class FlowUpdate(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
 
