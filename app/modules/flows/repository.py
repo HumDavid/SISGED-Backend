@@ -48,6 +48,17 @@ class FlowRepository:
         )
         return self._many(response)
 
+    def list_published_flows(self, course_id: UUID) -> list[dict]:
+        response = self._execute(
+            self.db.table("fluxos")
+            .select("id, nome")
+            .eq("curso_id", str(course_id))
+            .eq("status", "PUBLICADO")
+            .order("nome"),
+            "Erro ao listar fluxos publicados do curso",
+        )
+        return self._many(response)
+
     def get_flow(self, flow_id: UUID) -> Optional[dict]:
         response = self._execute(
             self.db.table("fluxos").select("*").eq("id", str(flow_id)).limit(1),
@@ -61,6 +72,12 @@ class FlowRepository:
             "Erro ao criar fluxo curricular",
         )
         return self._first(response)
+
+    def delete_flow(self, flow_id: UUID) -> None:
+        self._execute(
+            self.db.table("fluxos").delete().eq("id", str(flow_id)),
+            "Erro ao excluir fluxo curricular",
+        )
 
     def update_flow(self, flow_id: UUID, data: dict) -> Optional[dict]:
         response = self._execute(
