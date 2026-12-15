@@ -129,3 +129,8 @@ def publish_flow(flow_id: UUID, current_user=Depends(get_current_user), service:
 @router.post("/{flow_id}/arquivar", response_model=FlowOut)
 def archive_flow(flow_id: UUID, current_user=Depends(get_current_user), service: FlowService = Depends(get_flow_service)):
     return service.archive_flow(UUID(current_user.id), flow_id)
+
+
+@router.post("/{flow_id}/desarquivar", response_model=FlowOut)
+def unarchive_flow(flow_id: UUID, current_user=Depends(get_current_user), service: FlowService = Depends(get_flow_service)):
+    return service.unarchive_flow(UUID(current_user.id), flow_id)

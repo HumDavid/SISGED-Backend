@@ -109,7 +109,7 @@ class FlowService:
             "nome": name,
             "ingresso": ingresso,
             "status": "RASCUNHO",
-            "eh_modelo_base": is_base,
+            "eh_modelo_base": False,
             "max_creditos_semestre": max_credits,
         })
         return self._build_flow(created)
@@ -123,7 +123,7 @@ class FlowService:
             "nome": name,
             "ingresso": ingresso,
             "status": "RASCUNHO",
-            "eh_modelo_base": bool(source.get("eh_modelo_base", False)),
+            "eh_modelo_base": False,
             "fluxo_origem_id": str(flow_id),
             "max_creditos_semestre": source["max_creditos_semestre"],
         })
@@ -357,4 +357,17 @@ class FlowService:
         updated = self.repository.update_flow_status(flow_id, "ARQUIVADO")
         if not updated:
             raise HTTPException(status_code=404, detail="Fluxo curricular não encontrado.")
+        return self._build_flow(updated)
+
+    def unarchive_flow(self, user_id: UUID, flow_id: UUID) -> FlowOut:
+        """Restaura um fluxo arquivado como rascunho, permitindo sua edição novamente."""
+        _, flow = self._require_flow_access(user_id, flow_id, coordinator_only=True)
+        if flow.get("status") != "ARQUIVADO":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Somente fluxos arquivados podem ser desarquivados.",
+            )
+        updated = self.repository.update_flow_status(flow_id, "RASCUNHO")
+        if not updated:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Fluxo curricular não encontrado.")
         return self._build_flow(updated)
