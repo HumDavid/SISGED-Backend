@@ -8,6 +8,9 @@ from app.modules.courses.schemas import CursoCreate, CursoOut
 from app.modules.courses.service import CursoService
 from app.modules.perfis.repository import PerfilRepository
 from app.modules.perfis.router import get_current_user
+from app.modules.flows.repository import FlowRepository
+from app.modules.flows.schemas import FlowSummaryOut
+from app.modules.flows.service import FlowService
 
 router = APIRouter(prefix="/cursos", tags=["Cursos"])
 
@@ -42,6 +45,18 @@ def obter_meu_curso(
         )
 
     return service.listar_cursos(id=UUID(perfil["curso_id"]))
+
+
+@router.get("/{id}/fluxos", response_model=list[FlowSummaryOut])
+def listar_fluxos_publicados_do_curso(
+    id: UUID,
+    service: CursoService = Depends(get_curso_service),
+):
+    """Lista os fluxos publicados de um curso, sem exigir autenticação (cadastro do aluno)."""
+    # Validar o curso evita retornar uma lista vazia para um identificador inexistente.
+    service.listar_cursos(id=id)
+    flow_service = FlowService(FlowRepository(supabase))
+    return flow_service.list_published_flows(id)
 
 
 @router.get("/{id}", response_model=CursoOut)

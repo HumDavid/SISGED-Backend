@@ -66,6 +66,11 @@ class FlowDisciplineOut(BaseModel):
     areas: list[dict] = Field(default_factory=list)
 
 
+class FlowSummaryOut(BaseModel):
+    id: UUID
+    nome: str
+
+
 class FlowOut(BaseModel):
     id: UUID
     curso_id: UUID

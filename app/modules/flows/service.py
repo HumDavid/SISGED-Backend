@@ -72,6 +72,10 @@ class FlowService:
             disciplinas=[self._build_flow_discipline(item).model_dump() for item in items],
         )
 
+    def list_published_flows(self, course_id: UUID) -> list[dict]:
+        """Lista somente os fluxos publicados de um curso; usado antes do login/cadastro."""
+        return self.repository.list_published_flows(course_id)
+
     def list_flows(self, user_id: UUID) -> list[FlowOut]:
         profile = self._require_profile(user_id)
         if profile.get("papel") == "COORDENADOR":

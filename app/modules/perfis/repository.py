@@ -98,6 +98,13 @@ class PerfilRepository:
 
         user_id = auth_response.user.id
         perfil_criado = self.buscar_por_id(UUID(user_id))
-        if perfil_criado:
-            perfil_criado["email"] = auth_response.user.email
+        if not perfil_criado:
+            # Evita deixar uma conta no Auth sem o perfil correspondente caso o trigger falhe.
+            self.db.auth.admin.delete_user(str(user_id))
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="A conta foi criada no Auth, mas o perfil não foi gerado. Verifique o trigger handle_new_user no Supabase.",
+            )
+
+        perfil_criado["email"] = auth_response.user.email
         return perfil_criado

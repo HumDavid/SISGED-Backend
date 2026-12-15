@@ -49,6 +49,11 @@ class PerfilService:
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="O fluxo selecionado não pertence ao curso informado.",
             )
+        if fluxo.get("status") != "PUBLICADO":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="O aluno só pode ser vinculado a um fluxo publicado.",
+            )
 
         # 3. Cria no Auth (e via trigger em public.perfis)
         try:
