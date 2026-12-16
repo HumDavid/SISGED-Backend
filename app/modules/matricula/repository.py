@@ -136,6 +136,59 @@ class EnrollmentRepository:
         response = self._execute(self.db.table("progresso_aluno").select("fluxo_disciplina_id,status").eq("aluno_id", str(student_id)), "Erro ao consultar progresso do aluno")
         return self._many(response)
 
+
+    def list_students_for_automatic_enrollment(
+        self, flow_id: UUID, period_id: UUID, first_semester_ids: set[str]
+    ) -> list[dict]:
+        profiles = self._many(self._execute(
+            self.db.table("perfis").select("id,fluxo_id,papel").eq("fluxo_id", str(flow_id)).eq("papel", "ALUNO"),
+            "Erro ao listar alunos do fluxo",
+        ))
+        eligible = []
+        for profile in profiles:
+            student_id = UUID(profile["id"])
+            progress = self.get_student_progress(student_id)
+            if not progress:
+                eligible.append(profile)
+                continue
+            # Permite retomar uma finalização interrompida antes de enviar a matrícula,
+            # sem incluir alunos que já possuem histórico de outros semestres.
+            enrollment = self.get_enrollment(student_id, period_id)
+            progress_ids = {str(row["fluxo_disciplina_id"]) for row in progress}
+            if (
+                enrollment
+                and enrollment.get("status") == "RASCUNHO"
+                and progress_ids.issubset(first_semester_ids)
+            ):
+                eligible.append(profile)
+        return eligible
+
+    def list_flow_disciplines(self, flow_id: UUID, semester: int) -> list[dict]:
+        response = self._execute(
+            self.db.table("fluxo_disciplinas").select("*").eq("fluxo_id", str(flow_id)).eq("semestre", semester),
+            "Erro ao listar disciplinas do semestre",
+        )
+        return self._many(response)
+
+    def list_student_enrollments(self, student_id: UUID, period_id: UUID) -> Optional[dict]:
+        return self.get_enrollment(student_id, period_id)
+
+    def create_student_progress(self, student_id: UUID, flow_discipline_id: UUID) -> None:
+        existing = self._execute(
+            self.db.table("progresso_aluno").select("aluno_id").eq("aluno_id", str(student_id)).eq("fluxo_disciplina_id", str(flow_discipline_id)).limit(1),
+            "Erro ao verificar progresso do aluno",
+        )
+        if self._first(existing):
+            return
+        self._execute(
+            self.db.table("progresso_aluno").insert({
+                "aluno_id": str(student_id),
+                "fluxo_disciplina_id": str(flow_discipline_id),
+                "status": "CURSANDO",
+            }),
+            "Erro ao registrar progresso acadêmico",
+        )
+
     def get_offer_details(self, offer_id: UUID) -> Optional[dict]:
         offer = self.get_offer(offer_id)
         if not offer:
