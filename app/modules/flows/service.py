@@ -1,3 +1,4 @@
+from collections import defaultdict
 from uuid import UUID
 
 from fastapi import HTTPException, status
@@ -50,30 +51,55 @@ class FlowService:
         if flow.get("status") != "RASCUNHO":
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Somente fluxos em rascunho podem ser alterados.")
 
-    def _build_flow_discipline(self, row: dict) -> FlowDisciplineOut:
-        discipline = self.repository.get_discipline(UUID(row["disciplina_id"]))
-        prerequisites = [
-            UUID(item["requisito_id"])
-            for item in self.repository.list_prerequisites(UUID(row["fluxo_id"]))
-            if str(item["fluxo_disciplina_id"]) == str(row["id"])
+    def _build_flows(self, rows: list[dict]) -> list[FlowOut]:
+        """Monta um ou mais fluxos usando consultas em lote (elimina N+1 queries)."""
+        if not rows:
+            return []
+
+        flow_ids = [UUID(str(row["id"])) for row in rows]
+        all_items = self.repository.list_flow_disciplines_by_flows(flow_ids)
+
+        discipline_ids = list({UUID(str(item["disciplina_id"])) for item in all_items})
+        disciplines_by_id = {
+            str(d["id"]): d for d in self.repository.list_disciplines_by_ids(discipline_ids)
+        }
+
+        prereqs_by_fd: dict[str, list[UUID]] = defaultdict(list)
+        for relation in self.repository.list_prerequisites_by_flows(flow_ids):
+            prereqs_by_fd[str(relation["fluxo_disciplina_id"])].append(UUID(str(relation["requisito_id"])))
+
+        fd_ids = [UUID(str(item["id"])) for item in all_items]
+        area_links = self.repository.list_discipline_area_links(fd_ids)
+        area_ids = list({UUID(str(link["area_id"])) for link in area_links})
+        areas_by_id = {str(a["id"]): a for a in self.repository.list_areas_by_ids(area_ids)}
+
+        areas_by_fd: dict[str, list[dict]] = defaultdict(list)
+        for link in area_links:
+            area = areas_by_id.get(str(link["area_id"]))
+            if area:
+                areas_by_fd[str(link["fluxo_disciplina_id"])].append(area)
+
+        items_by_flow: dict[str, list[dict]] = defaultdict(list)
+        for item in all_items:
+            fd_id = str(item["id"])
+            built = FlowDisciplineOut(
+                **item,
+                disciplina=disciplines_by_id.get(str(item["disciplina_id"])),
+                pre_requisitos=prereqs_by_fd.get(fd_id, []),
+                areas=areas_by_fd.get(fd_id, []),
+            )
+            items_by_flow[str(item["fluxo_id"])].append(built.model_dump())
+
+        return [
+            FlowOut(**row, disciplinas=items_by_flow.get(str(row["id"]), []))
+            for row in rows
         ]
-        areas = self.repository.list_discipline_areas(UUID(row["id"]))
-        return FlowDisciplineOut(
-            **row,
-            disciplina=discipline,
-            pre_requisitos=prerequisites,
-            areas=areas,
-        )
 
     def _build_flow(self, row: dict) -> FlowOut:
-        items = self.repository.list_flow_disciplines(UUID(row["id"]))
-        return FlowOut(
-            **row,
-            disciplinas=[self._build_flow_discipline(item).model_dump() for item in items],
-        )
+        return self._build_flows([row])[0]
 
     def list_published_flows(self, course_id: UUID) -> list[dict]:
-        """Lista somente os fluxos publicados de um curso; usado antes do login/cadastro."""
+        """Lista somente os fluxos publicados (não modelos base) de um curso."""
         return self.repository.list_published_flows(course_id)
 
     def list_flows(self, user_id: UUID) -> list[FlowOut]:
@@ -81,15 +107,15 @@ class FlowService:
         if profile.get("papel") == "COORDENADOR":
             if not profile.get("aprovado"):
                 raise HTTPException(status_code=403, detail="O cadastro do coordenador ainda não foi aprovado.")
-            rows = self.repository.list_flows(UUID(profile["curso_id"]))
+            rows = self.repository.list_flows(UUID(str(profile["curso_id"])))
         elif profile.get("papel") == "ALUNO":
             if not profile.get("fluxo_id"):
                 raise HTTPException(status_code=409, detail="O aluno não possui fluxo curricular vinculado.")
-            flow = self.repository.get_flow(UUID(profile["fluxo_id"]))
+            flow = self.repository.get_flow(UUID(str(profile["fluxo_id"])))
             rows = [flow] if flow else []
         else:
             raise HTTPException(status_code=403, detail="Papel de usuário sem permissão para acessar fluxos.")
-        return [self._build_flow(row) for row in rows]
+        return self._build_flows(rows)
 
     def get_flow(self, user_id: UUID, flow_id: UUID) -> FlowOut:
         _, flow = self._require_flow_access(user_id, flow_id)
@@ -99,9 +125,17 @@ class FlowService:
         profile = self._require_profile(user_id, "ALUNO")
         if not profile.get("fluxo_id"):
             raise HTTPException(status_code=404, detail="Não há fluxo curricular vinculado ao aluno.")
-        return self.get_flow(user_id, UUID(profile["fluxo_id"]))
+        return self.get_flow(user_id, UUID(str(profile["fluxo_id"])))
 
-    def create_flow(self, user_id: UUID, name: str, ingresso: str, max_credits: int, is_base: bool) -> FlowOut:
+    def create_flow(
+        self,
+        user_id: UUID,
+        name: str,
+        ingresso: str,
+        max_credits: int,
+        is_base: bool,
+        min_optative_credits: int = 0,
+    ) -> FlowOut:
         profile = self._require_coordinator(user_id)
         created = self.repository.create_flow({
             "curso_id": str(profile["curso_id"]),
@@ -109,13 +143,14 @@ class FlowService:
             "nome": name,
             "ingresso": ingresso,
             "status": "RASCUNHO",
-            "eh_modelo_base": False,
+            "eh_modelo_base": bool(is_base),
             "max_creditos_semestre": max_credits,
+            "creditos_optativas_minimos": min_optative_credits,
         })
         return self._build_flow(created)
 
     def duplicate_flow(self, user_id: UUID, flow_id: UUID, name: str, ingresso: str) -> FlowOut:
-        """Cria uma nova versão em rascunho copiando disciplinas, pré-requisitos e áreas."""
+        """Cria uma nova versão em rascunho copiando disciplinas, pré-requisitos e áreas em lote."""
         profile, source = self._require_flow_access(user_id, flow_id, coordinator_only=True)
         new_flow = self.repository.create_flow({
             "curso_id": str(profile["curso_id"]),
@@ -126,31 +161,53 @@ class FlowService:
             "eh_modelo_base": False,
             "fluxo_origem_id": str(flow_id),
             "max_creditos_semestre": source["max_creditos_semestre"],
+            "creditos_optativas_minimos": source.get("creditos_optativas_minimos", 0),
         })
-        new_flow_id = UUID(new_flow["id"])
+        new_flow_id = UUID(str(new_flow["id"]))
         id_map: dict[str, str] = {}
         try:
-            for item in self.repository.list_flow_disciplines(flow_id):
-                created = self.repository.add_flow_discipline({
-                    "fluxo_id": str(new_flow_id),
-                    "disciplina_id": item["disciplina_id"],
-                    "semestre": item["semestre"],
-                    "tipo": item["tipo"],
-                })
-                id_map[str(item["id"])] = str(created["id"])
+            source_items = self.repository.list_flow_disciplines(flow_id)
+            if source_items:
+                batch_fd_rows = [
+                    {
+                        "fluxo_id": str(new_flow_id),
+                        "disciplina_id": str(item["disciplina_id"]),
+                        "semestre": item["semestre"],
+                        "tipo": item["tipo"],
+                    }
+                    for item in source_items
+                ]
+                created_items = self.repository.add_flow_disciplines_batch(batch_fd_rows)
+                new_fd_by_disc = {str(row["disciplina_id"]): str(row["id"]) for row in created_items}
+                for item in source_items:
+                    mapped = new_fd_by_disc.get(str(item["disciplina_id"]))
+                    if mapped:
+                        id_map[str(item["id"])] = mapped
 
-            for item in self.repository.list_flow_disciplines(flow_id):
-                new_item_id = id_map[str(item["id"])]
-                for area in self.repository.list_discipline_areas(UUID(item["id"])):
-                    self.repository.add_discipline_area(UUID(new_item_id), UUID(area["id"]))
+                source_fd_ids = [UUID(str(item["id"])) for item in source_items]
+                area_rows = [
+                    {
+                        "fluxo_disciplina_id": id_map[str(link["fluxo_disciplina_id"])],
+                        "area_id": str(link["area_id"]),
+                    }
+                    for link in self.repository.list_discipline_area_links(source_fd_ids)
+                    if str(link["fluxo_disciplina_id"]) in id_map
+                ]
+                if area_rows:
+                    self.repository.add_discipline_areas_batch(area_rows)
 
-            for relation in self.repository.list_prerequisites(flow_id):
-                target = id_map.get(str(relation["fluxo_disciplina_id"]))
-                prerequisite = id_map.get(str(relation["requisito_id"]))
-                if target and prerequisite:
-                    self.repository.add_prerequisite(new_flow_id, UUID(target), UUID(prerequisite))
+                prereq_rows = [
+                    {
+                        "fluxo_id": str(new_flow_id),
+                        "fluxo_disciplina_id": id_map[str(rel["fluxo_disciplina_id"])],
+                        "requisito_id": id_map[str(rel["requisito_id"])],
+                    }
+                    for rel in self.repository.list_prerequisites(flow_id)
+                    if str(rel["fluxo_disciplina_id"]) in id_map and str(rel["requisito_id"]) in id_map
+                ]
+                if prereq_rows:
+                    self.repository.add_prerequisites_batch(prereq_rows)
         except Exception:
-            # Evita deixar cópias incompletas se alguma relação falhar.
             try:
                 self.repository.delete_flow(new_flow_id)
             except Exception:
@@ -164,16 +221,19 @@ class FlowService:
         self.repository.delete_flow(flow_id)
 
     def update_flow(self, user_id: UUID, flow_id: UUID, data: dict) -> FlowOut:
+        clean_data = {k: v for k, v in data.items() if v is not None}
+        if not clean_data:
+            raise HTTPException(status_code=422, detail="Informe ao menos um campo válido para atualização.")
         _, flow = self._require_flow_access(user_id, flow_id, coordinator_only=True)
         self._require_draft(flow)
-        updated = self.repository.update_flow(flow_id, data)
+        updated = self.repository.update_flow(flow_id, clean_data)
         if not updated:
             raise HTTPException(status_code=404, detail="Fluxo curricular não encontrado.")
         return self._build_flow(updated)
 
     def list_discipline_catalog(self, user_id: UUID):
         profile = self._require_coordinator(user_id)
-        return self.repository.list_course_disciplines(UUID(profile["curso_id"]))
+        return self.repository.list_course_disciplines(UUID(str(profile["curso_id"])))
 
     def _require_course_discipline(self, user_id: UUID, discipline_id: UUID) -> dict:
         profile = self._require_coordinator(user_id)
@@ -194,7 +254,6 @@ class FlowService:
         if not changes:
             return discipline
 
-        # Publicados e arquivados são imutáveis: só o nome (correção de texto) pode mudar.
         if changes.keys() & {"codigo", "creditos"}:
             locked = [f["nome"] for f in self.repository.list_flows_using_discipline(discipline_id) if f["status"] != "RASCUNHO"]
             if locked:
@@ -214,7 +273,7 @@ class FlowService:
 
     def list_interest_areas(self, user_id: UUID):
         profile = self._require_coordinator(user_id)
-        return self.repository.list_course_areas(UUID(profile["curso_id"]))
+        return self.repository.list_course_areas(UUID(str(profile["curso_id"])))
 
     def add_discipline(self, user_id: UUID, flow_id: UUID, discipline_id: UUID, semester: int, discipline_type: str) -> FlowOut:
         profile, flow = self._require_flow_access(user_id, flow_id, coordinator_only=True)
@@ -230,16 +289,39 @@ class FlowService:
             "semestre": semester,
             "tipo": discipline_type,
         })
-        return self.get_flow(user_id, flow_id)
+        return self._build_flow(flow)
 
     def update_discipline(self, user_id: UUID, flow_id: UUID, flow_discipline_id: UUID, data: dict) -> FlowOut:
+        clean_data = {k: v for k, v in data.items() if v is not None}
+        if not clean_data:
+            raise HTTPException(status_code=422, detail="Informe semestre ou tipo válido para atualizar.")
         _, flow = self._require_flow_access(user_id, flow_id, coordinator_only=True)
         self._require_draft(flow)
         item = self.repository.get_flow_discipline(flow_discipline_id)
         if not item or str(item.get("fluxo_id")) != str(flow_id):
             raise HTTPException(status_code=404, detail="Disciplina não encontrada neste fluxo.")
-        self.repository.update_flow_discipline(flow_discipline_id, data)
-        return self.get_flow(user_id, flow_id)
+
+        if "semestre" in clean_data and int(clean_data["semestre"]) != int(item["semestre"]):
+            new_semester = int(clean_data["semestre"])
+            items = self.repository.list_flow_disciplines(flow_id)
+            semester_by_id = {str(row["id"]): int(row["semestre"]) for row in items}
+            target_id = str(flow_discipline_id)
+            for relation in self.repository.list_prerequisites(flow_id):
+                rel_target = str(relation["fluxo_disciplina_id"])
+                rel_prereq = str(relation["requisito_id"])
+                if rel_target == target_id and semester_by_id.get(rel_prereq, 0) >= new_semester:
+                    raise HTTPException(
+                        status_code=422,
+                        detail=f"Não é possível mover para o {new_semester}º semestre: há pré-requisito em semestre igual ou posterior.",
+                    )
+                if rel_prereq == target_id and new_semester >= semester_by_id.get(rel_target, 999):
+                    raise HTTPException(
+                        status_code=422,
+                        detail=f"Não é possível mover para o {new_semester}º semestre: há disciplina dependente em semestre igual ou anterior.",
+                    )
+
+        self.repository.update_flow_discipline(flow_discipline_id, clean_data)
+        return self._build_flow(flow)
 
     def delete_discipline(self, user_id: UUID, flow_id: UUID, flow_discipline_id: UUID) -> FlowOut:
         _, flow = self._require_flow_access(user_id, flow_id, coordinator_only=True)
@@ -248,18 +330,18 @@ class FlowService:
         if not item or str(item.get("fluxo_id")) != str(flow_id):
             raise HTTPException(status_code=404, detail="Disciplina não encontrada neste fluxo.")
         self.repository.delete_flow_discipline(flow_discipline_id)
-        return self.get_flow(user_id, flow_id)
+        return self._build_flow(flow)
 
-    def _flow_graph(self, flow_id: UUID) -> tuple[set[str], dict[str, set[str]]]:
+    def _flow_graph(self, flow_id: UUID) -> tuple[dict[str, dict], dict[str, set[str]]]:
         items = self.repository.list_flow_disciplines(flow_id)
-        item_ids = {str(item["id"]) for item in items}
-        graph = {item_id: set() for item_id in item_ids}
+        items_by_id = {str(item["id"]): item for item in items}
+        graph = {item_id: set() for item_id in items_by_id}
         for relation in self.repository.list_prerequisites(flow_id):
             target = str(relation["fluxo_disciplina_id"])
             prerequisite = str(relation["requisito_id"])
-            if target in graph and prerequisite in item_ids:
+            if target in graph and prerequisite in items_by_id:
                 graph[target].add(prerequisite)
-        return item_ids, graph
+        return items_by_id, graph
 
     @staticmethod
     def _has_path(graph: dict[str, set[str]], start: str, target: str) -> bool:
@@ -278,22 +360,30 @@ class FlowService:
     def add_prerequisite(self, user_id: UUID, flow_id: UUID, flow_discipline_id: UUID, prerequisite_id: UUID) -> FlowOut:
         _, flow = self._require_flow_access(user_id, flow_id, coordinator_only=True)
         self._require_draft(flow)
-        items, graph = self._flow_graph(flow_id)
+        items_by_id, graph = self._flow_graph(flow_id)
         target, prerequisite = str(flow_discipline_id), str(prerequisite_id)
-        if target not in items or prerequisite not in items:
+        if target not in items_by_id or prerequisite not in items_by_id:
             raise HTTPException(status_code=404, detail="A disciplina e o pré-requisito precisam pertencer ao mesmo fluxo.")
         if target == prerequisite:
             raise HTTPException(status_code=422, detail="Uma disciplina não pode ser pré-requisito dela mesma.")
+        if int(items_by_id[prerequisite]["semestre"]) >= int(items_by_id[target]["semestre"]):
+            raise HTTPException(
+                status_code=422,
+                detail="O pré-requisito deve estar em um semestre anterior ao da disciplina.",
+            )
         if self._has_path(graph, prerequisite, target):
             raise HTTPException(status_code=422, detail="Esse pré-requisito criaria um ciclo na cadeia de dependências.")
         self.repository.add_prerequisite(flow_id, flow_discipline_id, prerequisite_id)
-        return self.get_flow(user_id, flow_id)
+        return self._build_flow(flow)
 
     def delete_prerequisite(self, user_id: UUID, flow_id: UUID, flow_discipline_id: UUID, prerequisite_id: UUID) -> FlowOut:
         _, flow = self._require_flow_access(user_id, flow_id, coordinator_only=True)
         self._require_draft(flow)
+        item = self.repository.get_flow_discipline(flow_discipline_id)
+        if not item or str(item.get("fluxo_id")) != str(flow_id):
+            raise HTTPException(status_code=404, detail="Disciplina não encontrada neste fluxo.")
         self.repository.delete_prerequisite(flow_id, flow_discipline_id, prerequisite_id)
-        return self.get_flow(user_id, flow_id)
+        return self._build_flow(flow)
 
     def add_discipline_area(self, user_id: UUID, flow_id: UUID, flow_discipline_id: UUID, area_id: UUID) -> FlowOut:
         profile, flow = self._require_flow_access(user_id, flow_id, coordinator_only=True)
@@ -305,7 +395,7 @@ class FlowService:
         if not area or str(area.get("curso_id")) != str(profile.get("curso_id")):
             raise HTTPException(status_code=404, detail="Área de interesse não encontrada para este curso.")
         self.repository.add_discipline_area(flow_discipline_id, area_id)
-        return self.get_flow(user_id, flow_id)
+        return self._build_flow(flow)
 
     def delete_discipline_area(self, user_id: UUID, flow_id: UUID, flow_discipline_id: UUID, area_id: UUID) -> FlowOut:
         _, flow = self._require_flow_access(user_id, flow_id, coordinator_only=True)
@@ -314,7 +404,7 @@ class FlowService:
         if not item or str(item.get("fluxo_id")) != str(flow_id):
             raise HTTPException(status_code=404, detail="Disciplina não encontrada neste fluxo.")
         self.repository.delete_discipline_area(flow_discipline_id, area_id)
-        return self.get_flow(user_id, flow_id)
+        return self._build_flow(flow)
 
     @staticmethod
     def _contains_cycle(graph: dict[str, set[str]]) -> bool:
@@ -339,10 +429,9 @@ class FlowService:
     def publish_flow(self, user_id: UUID, flow_id: UUID) -> FlowOut:
         _, flow = self._require_flow_access(user_id, flow_id, coordinator_only=True)
         self._require_draft(flow)
-        items, graph = self._flow_graph(flow_id)
-        if not items:
+        items_by_id, graph = self._flow_graph(flow_id)
+        if not items_by_id:
             raise HTTPException(status_code=422, detail="Adicione ao menos uma disciplina antes de publicar o fluxo.")
-        # Defensive cycle validation also protects data inserted outside this API.
         if self._contains_cycle(graph):
             raise HTTPException(status_code=422, detail="O fluxo contém um ciclo de pré-requisitos e não pode ser publicado.")
         updated = self.repository.update_flow_status(flow_id, "PUBLICADO")
@@ -360,14 +449,19 @@ class FlowService:
         return self._build_flow(updated)
 
     def unarchive_flow(self, user_id: UUID, flow_id: UUID) -> FlowOut:
-        """Restaura um fluxo arquivado como rascunho, permitindo sua edição novamente."""
+        """
+        Restaura um fluxo arquivado preservando a integridade do histórico:
+        - Se já existem alunos ou períodos vinculados, restaura como PUBLICADO (imutável).
+        - Caso contrário (nunca usado), devolve para RASCUNHO para edição.
+        """
         _, flow = self._require_flow_access(user_id, flow_id, coordinator_only=True)
         if flow.get("status") != "ARQUIVADO":
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="Somente fluxos arquivados podem ser desarquivados.",
             )
-        updated = self.repository.update_flow_status(flow_id, "RASCUNHO")
+        next_status = "PUBLICADO" if self.repository.has_linked_students_or_periods(flow_id) else "RASCUNHO"
+        updated = self.repository.update_flow_status(flow_id, next_status)
         if not updated:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Fluxo curricular não encontrado.")
         return self._build_flow(updated)

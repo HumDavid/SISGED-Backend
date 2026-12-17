@@ -2,16 +2,22 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, status
 
+from app.core.auth import get_current_user
 from app.core.database import supabase
-from app.modules.perfis.router import get_current_user
 from app.modules.simulations.repository import SimulationRepository
 from app.modules.simulations.schemas import (
+    AreaOut,
+    DisciplineCatalogItem,
+    FocusOut,
     PriorityInput,
+    PriorityOut,
     SimulationCreate,
     SimulationItemCreate,
     SimulationItemUpdate,
     SimulationOut,
     SimulationUpdate,
+    SimulationValidationOut,
+    StudentProgressOut,
 )
 from app.modules.simulations.service import SimulationService
 
@@ -32,32 +38,32 @@ def create_simulation(payload: SimulationCreate, current_user=Depends(get_curren
     return service.create_simulation(UUID(current_user.id), payload.nome)
 
 
-@router.post("/{simulation_id}/validar")
+@router.post("/{simulation_id}/validar", response_model=SimulationValidationOut)
 def validate_simulation(simulation_id: UUID, current_user=Depends(get_current_user), service: SimulationService = Depends(get_simulation_service)):
     return service.validate_simulation(UUID(current_user.id), simulation_id)
 
 
-@router.get("/catalogo/disciplinas")
+@router.get("/catalogo/disciplinas", response_model=list[DisciplineCatalogItem])
 def list_discipline_catalog(current_user=Depends(get_current_user), service: SimulationService = Depends(get_simulation_service)):
     return service.list_catalog(UUID(current_user.id))
 
 
-@router.get("/progresso")
+@router.get("/progresso", response_model=list[StudentProgressOut])
 def list_student_progress(current_user=Depends(get_current_user), service: SimulationService = Depends(get_simulation_service)):
     return service.list_progress(UUID(current_user.id))
 
 
-@router.get("/areas")
+@router.get("/areas", response_model=list[AreaOut])
 def list_interest_areas(current_user=Depends(get_current_user), service: SimulationService = Depends(get_simulation_service)):
     return service.list_areas(UUID(current_user.id))
 
 
-@router.get("/prioridades")
+@router.get("/prioridades", response_model=list[PriorityOut])
 def list_priorities(current_user=Depends(get_current_user), service: SimulationService = Depends(get_simulation_service)):
     return service.list_priorities(UUID(current_user.id))
 
 
-@router.put("/prioridades/{flow_discipline_id}")
+@router.put("/prioridades/{flow_discipline_id}", response_model=PriorityOut)
 def set_priority(flow_discipline_id: UUID, payload: PriorityInput, current_user=Depends(get_current_user), service: SimulationService = Depends(get_simulation_service)):
     return service.set_priority(UUID(current_user.id), flow_discipline_id, payload.peso)
 
@@ -67,12 +73,12 @@ def delete_priority(flow_discipline_id: UUID, current_user=Depends(get_current_u
     service.delete_priority(UUID(current_user.id), flow_discipline_id)
 
 
-@router.get("/focos")
+@router.get("/focos", response_model=list[FocusOut])
 def list_focus_areas(current_user=Depends(get_current_user), service: SimulationService = Depends(get_simulation_service)):
     return service.list_focus_areas(UUID(current_user.id))
 
 
-@router.put("/focos/{area_id}")
+@router.put("/focos/{area_id}", response_model=FocusOut)
 def add_focus_area(area_id: UUID, current_user=Depends(get_current_user), service: SimulationService = Depends(get_simulation_service)):
     return service.add_focus_area(UUID(current_user.id), area_id)
 

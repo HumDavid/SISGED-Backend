@@ -1,44 +1,11 @@
 from typing import Optional
 from uuid import UUID
 
-from fastapi import HTTPException, status
-from postgrest.exceptions import APIError
-from supabase import Client
+from app.core.repository import BaseRepository
 
 
-class FlowRepository:
+class FlowRepository(BaseRepository):
     """Persistence operations for flows and their related curriculum records."""
-
-    def __init__(self, db: Client):
-        self.db = db
-
-    @staticmethod
-    def _first(response) -> Optional[dict]:
-        return response.data[0] if response and response.data else None
-
-    @staticmethod
-    def _many(response) -> list[dict]:
-        return response.data if response and response.data else []
-
-    def _execute(self, operation, message: str):
-        try:
-            return operation.execute()
-        except APIError as exc:
-            if exc.code == "23505":
-                raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Já existe um registro com esses dados.")
-            if exc.code == "23503":
-                raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="A operação viola um vínculo existente no banco de dados.")
-            if exc.code == "23514":
-                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Os dados violam uma restrição do banco de dados.")
-            raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"{message}: {exc.message}")
-
-    # Profiles and course scope
-    def get_profile(self, user_id: UUID) -> Optional[dict]:
-        response = self._execute(
-            self.db.table("perfis").select("*").eq("id", str(user_id)).limit(1),
-            "Erro ao consultar perfil",
-        )
-        return self._first(response)
 
     # Root entity: one curricular version/plan belonging to one course
     def list_flows(self, course_id: UUID) -> list[dict]:
@@ -54,6 +21,7 @@ class FlowRepository:
             .select("id, nome")
             .eq("curso_id", str(course_id))
             .eq("status", "PUBLICADO")
+            .eq("eh_modelo_base", False)
             .order("nome"),
             "Erro ao listar fluxos publicados do curso",
         )
@@ -65,6 +33,19 @@ class FlowRepository:
             "Erro ao consultar fluxo curricular",
         )
         return self._first(response)
+
+    def has_linked_students_or_periods(self, flow_id: UUID) -> bool:
+        students = self._execute(
+            self.db.table("perfis").select("id").eq("fluxo_id", str(flow_id)).limit(1),
+            "Erro ao verificar alunos vinculados ao fluxo",
+        )
+        if self._first(students):
+            return True
+        periods = self._execute(
+            self.db.table("periodos_matricula").select("id").eq("fluxo_id", str(flow_id)).limit(1),
+            "Erro ao verificar períodos vinculados ao fluxo",
+        )
+        return bool(self._first(periods))
 
     def create_flow(self, data: dict) -> dict:
         response = self._execute(
@@ -93,11 +74,20 @@ class FlowRepository:
         )
         return self._first(response)
 
-    # Course catalog: disciplines are not themselves part of a flow
+    # Course catalog
     def list_course_disciplines(self, course_id: UUID) -> list[dict]:
         response = self._execute(
             self.db.table("disciplinas").select("*").eq("curso_id", str(course_id)).order("nome"),
             "Erro ao listar disciplinas do curso",
+        )
+        return self._many(response)
+
+    def list_disciplines_by_ids(self, discipline_ids: list[UUID]) -> list[dict]:
+        if not discipline_ids:
+            return []
+        response = self._execute(
+            self.db.table("disciplinas").select("*").in_("id", [str(item) for item in discipline_ids]),
+            "Erro ao consultar disciplinas do catálogo em lote",
         )
         return self._many(response)
 
@@ -129,10 +119,12 @@ class FlowRepository:
         )
 
     def list_flows_using_discipline(self, discipline_id: UUID) -> list[dict]:
-        links = self._many(self._execute(
-            self.db.table("fluxo_disciplinas").select("fluxo_id").eq("disciplina_id", str(discipline_id)),
-            "Erro ao consultar uso da disciplina",
-        ))
+        links = self._many(
+            self._execute(
+                self.db.table("fluxo_disciplinas").select("fluxo_id").eq("disciplina_id", str(discipline_id)),
+                "Erro ao consultar uso da disciplina",
+            )
+        )
         if not links:
             return []
         response = self._execute(
@@ -146,6 +138,18 @@ class FlowRepository:
         response = self._execute(
             self.db.table("fluxo_disciplinas").select("*").eq("fluxo_id", str(flow_id)).order("semestre"),
             "Erro ao listar disciplinas do fluxo",
+        )
+        return self._many(response)
+
+    def list_flow_disciplines_by_flows(self, flow_ids: list[UUID]) -> list[dict]:
+        if not flow_ids:
+            return []
+        response = self._execute(
+            self.db.table("fluxo_disciplinas")
+            .select("*")
+            .in_("fluxo_id", [str(item) for item in flow_ids])
+            .order("semestre"),
+            "Erro ao listar disciplinas dos fluxos em lote",
         )
         return self._many(response)
 
@@ -163,6 +167,15 @@ class FlowRepository:
         )
         return self._first(response)
 
+    def add_flow_disciplines_batch(self, rows: list[dict]) -> list[dict]:
+        if not rows:
+            return []
+        response = self._execute(
+            self.db.table("fluxo_disciplinas").insert(rows).select("*"),
+            "Erro ao copiar disciplinas para o novo fluxo",
+        )
+        return self._many(response)
+
     def update_flow_discipline(self, flow_discipline_id: UUID, data: dict) -> Optional[dict]:
         response = self._execute(
             self.db.table("fluxo_disciplinas").update(data).eq("id", str(flow_discipline_id)).select("*"),
@@ -176,7 +189,7 @@ class FlowRepository:
             "Erro ao remover disciplina do fluxo",
         )
 
-    # Prerequisites: requirement IDs point to other fluxo_disciplinas rows
+    # Prerequisites
     def list_prerequisites(self, flow_id: UUID) -> list[dict]:
         response = self._execute(
             self.db.table("pre_requisitos").select("*").eq("fluxo_id", str(flow_id)),
@@ -184,31 +197,63 @@ class FlowRepository:
         )
         return self._many(response)
 
+    def list_prerequisites_by_flows(self, flow_ids: list[UUID]) -> list[dict]:
+        if not flow_ids:
+            return []
+        response = self._execute(
+            self.db.table("pre_requisitos").select("*").in_("fluxo_id", [str(item) for item in flow_ids]),
+            "Erro ao listar pré-requisitos em lote",
+        )
+        return self._many(response)
+
     def add_prerequisite(self, flow_id: UUID, flow_discipline_id: UUID, prerequisite_id: UUID) -> dict:
         response = self._execute(
-            self.db.table("pre_requisitos").insert({
-                "fluxo_id": str(flow_id),
-                "fluxo_disciplina_id": str(flow_discipline_id),
-                "requisito_id": str(prerequisite_id),
-            }).select("*"),
+            self.db.table("pre_requisitos")
+            .insert(
+                {
+                    "fluxo_id": str(flow_id),
+                    "fluxo_disciplina_id": str(flow_discipline_id),
+                    "requisito_id": str(prerequisite_id),
+                }
+            )
+            .select("*"),
             "Erro ao adicionar pré-requisito",
         )
         return self._first(response)
 
+    def add_prerequisites_batch(self, rows: list[dict]) -> list[dict]:
+        if not rows:
+            return []
+        response = self._execute(
+            self.db.table("pre_requisitos").insert(rows).select("*"),
+            "Erro ao copiar pré-requisitos em lote",
+        )
+        return self._many(response)
+
     def delete_prerequisite(self, flow_id: UUID, flow_discipline_id: UUID, prerequisite_id: UUID) -> None:
         self._execute(
-            self.db.table("pre_requisitos").delete()
+            self.db.table("pre_requisitos")
+            .delete()
             .eq("fluxo_id", str(flow_id))
             .eq("fluxo_disciplina_id", str(flow_discipline_id))
             .eq("requisito_id", str(prerequisite_id)),
             "Erro ao remover pré-requisito",
         )
 
-    # Areas are course-level entities; this table only associates them with a flow discipline
+    # Interest areas
     def list_course_areas(self, course_id: UUID) -> list[dict]:
         response = self._execute(
             self.db.table("areas_interesse").select("*").eq("curso_id", str(course_id)).order("nome"),
             "Erro ao listar áreas de interesse do curso",
+        )
+        return self._many(response)
+
+    def list_areas_by_ids(self, area_ids: list[UUID]) -> list[dict]:
+        if not area_ids:
+            return []
+        response = self._execute(
+            self.db.table("areas_interesse").select("*").in_("id", [str(item) for item in area_ids]),
+            "Erro ao consultar áreas de interesse em lote",
         )
         return self._many(response)
 
@@ -219,32 +264,49 @@ class FlowRepository:
         )
         return self._first(response)
 
-    def list_discipline_areas(self, flow_discipline_id: UUID) -> list[dict]:
-        links = self._execute(
-            self.db.table("fluxo_disciplina_areas").select("area_id")
-            .eq("fluxo_disciplina_id", str(flow_discipline_id)),
-            "Erro ao consultar áreas vinculadas à disciplina",
+    def list_discipline_area_links(self, flow_discipline_ids: list[UUID]) -> list[dict]:
+        if not flow_discipline_ids:
+            return []
+        response = self._execute(
+            self.db.table("fluxo_disciplina_areas")
+            .select("fluxo_disciplina_id, area_id")
+            .in_("fluxo_disciplina_id", [str(item) for item in flow_discipline_ids]),
+            "Erro ao consultar vínculos de áreas das disciplinas em lote",
         )
-        result = []
-        for link in self._many(links):
-            area = self.get_area(UUID(link["area_id"]))
-            if area:
-                result.append(area)
-        return result
+        return self._many(response)
+
+    def list_discipline_areas(self, flow_discipline_id: UUID) -> list[dict]:
+        links = self.list_discipline_area_links([flow_discipline_id])
+        area_ids = [UUID(str(link["area_id"])) for link in links]
+        return self.list_areas_by_ids(area_ids)
 
     def add_discipline_area(self, flow_discipline_id: UUID, area_id: UUID) -> dict:
         response = self._execute(
-            self.db.table("fluxo_disciplina_areas").insert({
-                "fluxo_disciplina_id": str(flow_discipline_id),
-                "area_id": str(area_id),
-            }).select("*"),
+            self.db.table("fluxo_disciplina_areas")
+            .insert(
+                {
+                    "fluxo_disciplina_id": str(flow_discipline_id),
+                    "area_id": str(area_id),
+                }
+            )
+            .select("*"),
             "Erro ao associar área à disciplina do fluxo",
         )
         return self._first(response)
 
+    def add_discipline_areas_batch(self, rows: list[dict]) -> list[dict]:
+        if not rows:
+            return []
+        response = self._execute(
+            self.db.table("fluxo_disciplina_areas").insert(rows).select("*"),
+            "Erro ao copiar áreas das disciplinas em lote",
+        )
+        return self._many(response)
+
     def delete_discipline_area(self, flow_discipline_id: UUID, area_id: UUID) -> None:
         self._execute(
-            self.db.table("fluxo_disciplina_areas").delete()
+            self.db.table("fluxo_disciplina_areas")
+            .delete()
             .eq("fluxo_disciplina_id", str(flow_discipline_id))
             .eq("area_id", str(area_id)),
             "Erro ao remover área da disciplina do fluxo",

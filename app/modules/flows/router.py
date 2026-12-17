@@ -2,6 +2,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, status
 
+from app.core.auth import get_current_user
 from app.core.database import supabase
 from app.modules.flows.repository import FlowRepository
 from app.modules.flows.schemas import (
@@ -9,16 +10,16 @@ from app.modules.flows.schemas import (
     DisciplineCreate,
     DisciplineUpdate,
     FlowCreate,
-    FlowDuplicate,
     FlowDisciplineAreaCreate,
     FlowDisciplineCreate,
     FlowDisciplineUpdate,
+    FlowDuplicate,
     FlowOut,
     FlowUpdate,
+    InterestAreaOut,
     PrerequisiteCreate,
 )
 from app.modules.flows.service import FlowService
-from app.modules.perfis.router import get_current_user
 
 router = APIRouter(prefix="/fluxos", tags=["Fluxos curriculares"])
 
@@ -34,14 +35,22 @@ def list_flows(current_user=Depends(get_current_user), service: FlowService = De
 
 @router.post("", response_model=FlowOut, status_code=status.HTTP_201_CREATED)
 def create_flow(payload: FlowCreate, current_user=Depends(get_current_user), service: FlowService = Depends(get_flow_service)):
-    return service.create_flow(UUID(current_user.id), payload.nome, payload.ingresso, payload.max_creditos_semestre, payload.eh_modelo_base)
+    return service.create_flow(
+        UUID(current_user.id),
+        payload.nome,
+        payload.ingresso,
+        payload.max_creditos_semestre,
+        payload.eh_modelo_base,
+        payload.creditos_optativas_minimos,
+    )
+
 
 @router.get("/meu-fluxo", response_model=FlowOut)
 def get_my_flow(current_user=Depends(get_current_user), service: FlowService = Depends(get_flow_service)):
     return service.get_my_flow(UUID(current_user.id))
 
 
-@router.get("/catalogo/disciplinas")
+@router.get("/catalogo/disciplinas", response_model=list[DisciplineCatalogOut])
 def list_discipline_catalog(current_user=Depends(get_current_user), service: FlowService = Depends(get_flow_service)):
     return service.list_discipline_catalog(UUID(current_user.id))
 
@@ -61,7 +70,7 @@ def delete_catalog_discipline(discipline_id: UUID, current_user=Depends(get_curr
     service.delete_catalog_discipline(UUID(current_user.id), discipline_id)
 
 
-@router.get("/catalogo/areas")
+@router.get("/catalogo/areas", response_model=list[InterestAreaOut])
 def list_interest_areas(current_user=Depends(get_current_user), service: FlowService = Depends(get_flow_service)):
     return service.list_interest_areas(UUID(current_user.id))
 
@@ -83,7 +92,7 @@ def get_flow(flow_id: UUID, current_user=Depends(get_current_user), service: Flo
 
 @router.patch("/{flow_id}", response_model=FlowOut)
 def update_flow(flow_id: UUID, payload: FlowUpdate, current_user=Depends(get_current_user), service: FlowService = Depends(get_flow_service)):
-    return service.update_flow(UUID(current_user.id), flow_id, payload.model_dump(exclude_unset=True))
+    return service.update_flow(UUID(current_user.id), flow_id, payload.model_dump(exclude_none=True))
 
 
 @router.post("/{flow_id}/disciplinas", response_model=FlowOut, status_code=status.HTTP_201_CREATED)
@@ -93,7 +102,7 @@ def add_discipline(flow_id: UUID, payload: FlowDisciplineCreate, current_user=De
 
 @router.patch("/{flow_id}/disciplinas/{flow_discipline_id}", response_model=FlowOut)
 def update_discipline(flow_id: UUID, flow_discipline_id: UUID, payload: FlowDisciplineUpdate, current_user=Depends(get_current_user), service: FlowService = Depends(get_flow_service)):
-    return service.update_discipline(UUID(current_user.id), flow_id, flow_discipline_id, payload.model_dump(exclude_unset=True))
+    return service.update_discipline(UUID(current_user.id), flow_id, flow_discipline_id, payload.model_dump(exclude_none=True))
 
 
 @router.delete("/{flow_id}/disciplinas/{flow_discipline_id}", response_model=FlowOut)

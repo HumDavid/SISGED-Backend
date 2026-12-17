@@ -2,18 +2,18 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, status
 
+from app.core.auth import get_current_user
 from app.core.database import supabase
 from app.modules.matricula.repository import EnrollmentRepository
 from app.modules.matricula.schemas import (
+    EnrollmentItemCreate,
     EnrollmentOut,
     EnrollmentPeriodCreate,
     EnrollmentPeriodOut,
-    EnrollmentItemCreate,
     OfferCreate,
     OfferOut,
 )
 from app.modules.matricula.service import EnrollmentService
-from app.modules.perfis.router import get_current_user
 
 router = APIRouter(prefix="/matriculas", tags=["Matrículas"])
 

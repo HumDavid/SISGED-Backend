@@ -82,11 +82,11 @@ class FocusOut(BaseModel):
 
 
 class AreaOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: UUID
     curso_id: UUID
     nome: str
-
-    model_config = ConfigDict(from_attributes=True)
 
 
 class SimulationValidationOut(BaseModel):
@@ -94,3 +94,4 @@ class SimulationValidationOut(BaseModel):
     erros: list[str] = Field(default_factory=list)
     creditos_por_semestre: dict[int, int] = Field(default_factory=dict)
     limite_creditos_semestre: int | None = None
+    semestres_restantes_estimados: int | None = None

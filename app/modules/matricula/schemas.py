@@ -21,6 +21,8 @@ class ScheduleInput(BaseModel):
 
 
 class EnrollmentPeriodCreate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
     semestre_letivo: str = Field(..., min_length=1, max_length=20, examples=["2027.1"])
     data_inicio: date
     data_fim: date
@@ -33,6 +35,8 @@ class EnrollmentPeriodCreate(BaseModel):
 
 
 class EnrollmentPeriodOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: UUID
     fluxo_id: UUID
     criado_por_id: UUID | None = None
@@ -40,25 +44,24 @@ class EnrollmentPeriodOut(BaseModel):
     data_inicio: date
     data_fim: date
     iniciado: bool
+    finalizado_em: datetime | None = None
     criado_em: datetime
-
-    model_config = ConfigDict(from_attributes=True)
 
 
 class OfferCreate(BaseModel):
     fluxo_disciplina_id: UUID
-    horarios: list[ScheduleInput] = Field(default_factory=list)
+    horarios: list[ScheduleInput] = Field(..., min_length=1, description="Pelo menos um dia/horário obrigatório (US13).")
 
 
 class ScheduleOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: UUID
     oferta_id: UUID
     dia_semana: int
     turno: str
     slot_inicio: int
     slot_fim: int
-
-    model_config = ConfigDict(from_attributes=True)
 
 
 class OfferOut(BaseModel):
@@ -80,11 +83,11 @@ class EnrollmentItemOut(BaseModel):
 
 
 class EnrollmentOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: UUID
     aluno_id: UUID
     periodo_id: UUID
     status: Literal["RASCUNHO", "ENVIADA"]
     enviada_em: datetime | None = None
     itens: list[EnrollmentItemOut] = Field(default_factory=list)
-
-    model_config = ConfigDict(from_attributes=True)
