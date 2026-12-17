@@ -193,6 +193,23 @@ class SimulationRepository(BaseRepository):
         )
         return self._first(response)
 
+    def add_simulation_items_batch(self, simulation_id: UUID, items: list[tuple[UUID, int]]) -> list[dict]:
+        if not items:
+            return []
+        payload = [
+            {
+                "simulacao_id": str(simulation_id),
+                "fluxo_disciplina_id": str(fd_id),
+                "semestre_simulado": sem,
+            }
+            for fd_id, sem in items
+        ]
+        response = self._execute(
+            self.db.table("simulacao_itens").insert(payload).select("*"),
+            "Erro ao salvar disciplinas da simulação em lote",
+        )
+        return self._many(response)
+
     def update_simulation_item(self, simulation_id: UUID, flow_discipline_id: UUID, semester: int) -> Optional[dict]:
         response = self._execute(
             self.db.table("simulacao_itens")
@@ -211,6 +228,14 @@ class SimulationRepository(BaseRepository):
             .eq("simulacao_id", str(simulation_id))
             .eq("fluxo_disciplina_id", str(flow_discipline_id)),
             "Erro ao remover disciplina da simulação",
+        )
+
+    def clear_simulation_items(self, simulation_id: UUID) -> None:
+        self._execute(
+            self.db.table("simulacao_itens")
+            .delete()
+            .eq("simulacao_id", str(simulation_id)),
+            "Erro ao limpar disciplinas da simulação",
         )
 
     # Student's current progress

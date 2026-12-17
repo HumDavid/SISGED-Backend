@@ -161,7 +161,10 @@ class ProgressoService:
         if optativas_total > 0 and min_opt_credits > 0 and creditos_optativas_catalogo > 0:
             media_cred_opt = creditos_optativas_catalogo / optativas_total
             optativas_exigidas = min(optativas_total, max(1, math.ceil(min_opt_credits / media_cred_opt)))
-        elif obrigatorias_total == 0 and min_opt_credits == 0:
+        elif min_opt_credits > 0:
+            # A ausência de oferta não elimina o requisito de optativas.
+            optativas_exigidas = 1
+        elif obrigatorias_total == 0:
             optativas_exigidas = optativas_total
         else:
             optativas_exigidas = 0

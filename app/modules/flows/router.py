@@ -6,6 +6,7 @@ from app.core.auth import get_current_user
 from app.core.database import supabase
 from app.modules.flows.repository import FlowRepository
 from app.modules.flows.schemas import (
+    BaseFlowSummaryOut,
     DisciplineCatalogOut,
     DisciplineCreate,
     DisciplineUpdate,
@@ -14,14 +15,18 @@ from app.modules.flows.schemas import (
     FlowDisciplineCreate,
     FlowDisciplineUpdate,
     FlowDuplicate,
+    FlowFromTemplateCreate,
     FlowOut,
     FlowUpdate,
+    InterestAreaCreate,
     InterestAreaOut,
+    InterestAreaUpdate,
     PrerequisiteCreate,
 )
 from app.modules.flows.service import FlowService
 
 router = APIRouter(prefix="/fluxos", tags=["Fluxos curriculares"])
+base_flows_router = APIRouter(prefix="/fluxos-base", tags=["Modelos Base"])
 
 
 def get_flow_service() -> FlowService:
@@ -73,6 +78,44 @@ def delete_catalog_discipline(discipline_id: UUID, current_user=Depends(get_curr
 @router.get("/catalogo/areas", response_model=list[InterestAreaOut])
 def list_interest_areas(current_user=Depends(get_current_user), service: FlowService = Depends(get_flow_service)):
     return service.list_interest_areas(UUID(current_user.id))
+
+
+@router.post("/catalogo/areas", response_model=InterestAreaOut, status_code=status.HTTP_201_CREATED)
+def create_interest_area(
+    payload: InterestAreaCreate,
+    current_user=Depends(get_current_user),
+    service: FlowService = Depends(get_flow_service),
+):
+    return service.create_interest_area(UUID(current_user.id), payload.nome)
+
+
+@router.patch("/catalogo/areas/{area_id}", response_model=InterestAreaOut)
+def update_interest_area(
+    area_id: UUID,
+    payload: InterestAreaUpdate,
+    current_user=Depends(get_current_user),
+    service: FlowService = Depends(get_flow_service),
+):
+    return service.update_interest_area(UUID(current_user.id), area_id, payload.nome)
+
+
+@router.delete("/catalogo/areas/{area_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_interest_area(
+    area_id: UUID,
+    current_user=Depends(get_current_user),
+    service: FlowService = Depends(get_flow_service),
+):
+    service.delete_interest_area(UUID(current_user.id), area_id)
+
+
+@router.post("/a-partir-de-modelo/{template_id}", response_model=FlowOut, status_code=status.HTTP_201_CREATED)
+def create_flow_from_template(
+    template_id: UUID,
+    payload: FlowFromTemplateCreate,
+    current_user=Depends(get_current_user),
+    service: FlowService = Depends(get_flow_service),
+):
+    return service.create_flow_from_template(UUID(current_user.id), template_id, payload)
 
 
 @router.post("/{flow_id}/duplicar", response_model=FlowOut, status_code=status.HTTP_201_CREATED)
@@ -143,3 +186,22 @@ def archive_flow(flow_id: UUID, current_user=Depends(get_current_user), service:
 @router.post("/{flow_id}/desarquivar", response_model=FlowOut)
 def unarchive_flow(flow_id: UUID, current_user=Depends(get_current_user), service: FlowService = Depends(get_flow_service)):
     return service.unarchive_flow(UUID(current_user.id), flow_id)
+
+
+@base_flows_router.get("", response_model=list[BaseFlowSummaryOut])
+def list_base_flows(
+    current_user=Depends(get_current_user),
+    service: FlowService = Depends(get_flow_service),
+):
+    """Lista os modelos base disponíveis para iniciar um novo fluxo curricular (RF02 / US03)."""
+    return service.list_base_flows(UUID(current_user.id))
+
+
+@base_flows_router.get("/{template_id}", response_model=FlowOut)
+def get_base_flow(
+    template_id: UUID,
+    current_user=Depends(get_current_user),
+    service: FlowService = Depends(get_flow_service),
+):
+    """Retorna a estrutura completa (disciplinas, semestres e pré-requisitos) de um modelo base."""
+    return service.get_base_flow(UUID(current_user.id), template_id)

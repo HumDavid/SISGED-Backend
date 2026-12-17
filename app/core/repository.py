@@ -34,6 +34,11 @@ class BaseRepository:
         try:
             return operation.execute()
         except APIError as exc:
+            # Mensagens de negócio emitidas explicitamente pelas funções transacionais.
+            if exc.code in ("PT403", "PT404", "PT409", "PT422"):
+                raise HTTPException(status_code=int(exc.code[2:]), detail=exc.message) from exc
+            if exc.code in ("40001", "40P01"):
+                raise HTTPException(status_code=409, detail="Alteração simultânea. Atualize os dados e tente novamente.") from exc
             if exc.code == "23505":
                 raise HTTPException(
                     status_code=status.HTTP_409_CONFLICT,

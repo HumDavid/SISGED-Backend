@@ -286,6 +286,13 @@ def test_flow_semester_validation_unarchive_and_batch_queries():
 
     # Desarquivar fluxo com alunos/períodos vinculados volta para PUBLICADO (nunca RASCUNHO)
     repo.flow["status"] = "ARQUIVADO"
+    with pytest.raises(HTTPException) as exc:
+        service.unarchive_flow(coord_id, flow_id)
+    assert exc.value.status_code == 422
+    assert "optativas" in exc.value.detail
+    assert repo.flow["status"] == "ARQUIVADO"
+
+    repo.flow["creditos_optativas_minimos"] = 0
     restored = service.unarchive_flow(coord_id, flow_id)
     assert restored.status == "PUBLICADO"
 
@@ -335,7 +342,7 @@ def test_matricula_lifecycle_rollback_and_detailed_conflict():
                 "criado_em": datetime.now(timezone.utc).isoformat(),
             }
             self.offers = []
-            self.deleted_offers = []
+            self.save_attempts = 0
 
         def get_profile(self, uid):
             if uid == coord_id:
@@ -354,26 +361,18 @@ def test_matricula_lifecycle_rollback_and_detailed_conflict():
         def has_other_open_period(self, fid, exclude_pid):
             return False
 
-        def set_period_started(self, pid, started):
+        def change_period_state(self, pid, started):
             self.period["iniciado"] = started
-            return self.period
-
-        def finish_period(self, pid, finished_at):
-            self.period["iniciado"] = False
-            self.period["finalizado_em"] = finished_at
+            if not started:
+                self.period["finalizado_em"] = datetime.now(timezone.utc).isoformat()
             return self.period
 
         def get_flow_discipline(self, fdid):
             return {"id": str(fdid), "fluxo_id": str(flow_id), "disciplina_id": str(d1)}
 
-        def create_offer(self, pid, fdid):
-            return {"id": str(o1), "periodo_id": str(pid), "fluxo_disciplina_id": str(fdid)}
-
-        def create_schedules(self, oid, schedules):
+        def save_offer(self, pid, fdid, schedules):
+            self.save_attempts += 1
             raise RuntimeError("falha simulada no banco")
-
-        def delete_offer(self, oid):
-            self.deleted_offers.append(oid)
 
         def get_student_progress(self, sid):
             return []
@@ -428,10 +427,10 @@ def test_matricula_lifecycle_rollback_and_detailed_conflict():
     assert exc.value.status_code == 409
     assert "oferta" in exc.value.detail.lower()
 
-    # create_offer faz rollback se create_schedules falhar
+    # Uma falha da RPC atômica é propagada sem tentar novas gravações.
     with pytest.raises(RuntimeError):
         service.create_offer(coord_id, period_id, fd1, [{"dia_semana": 0, "turno": "MANHA", "slot_inicio": 0, "slot_fim": 1}])
-    assert repo.deleted_offers == [o1]
+    assert repo.save_attempts == 1 and not repo.offers
 
     # Iniciar e finalizar período grava finalizado_em e bloqueia reabertura / edição
     repo.offers = [{"id": str(o1)}]
@@ -448,7 +447,7 @@ def test_matricula_lifecycle_rollback_and_detailed_conflict():
 
     # Conflito de horário detalha os 2 nomes e o dia/turno/slot (US15)
     with pytest.raises(HTTPException) as exc:
-        service._validate_selected_offers(student_id, flow_id, [{"oferta_id": str(o1)}, {"oferta_id": str(o2)}])
+        service._validate_selected_offers(student_id, flow_id, [{"oferta_id": str(o1)}, {"oferta_id": str(o2)}], period_id)
     assert exc.value.status_code == 409
     assert "Cálculo I" in exc.value.detail
     assert "Álgebra Linear" in exc.value.detail
@@ -513,7 +512,10 @@ def test_simulation_validation_respects_cursando_and_names_missing_prereq():
     )
     res_ok = service_ok.validate_simulation(student_id, sim_id)
     assert res_ok.valida is True
-    assert res_ok.semestres_restantes_estimados == 1
+    assert res_ok.semestres_simulados == 1
+    assert res_ok.semestres_adicionais_pos_simulacao == 1
+    assert res_ok.semestres_restantes_estimados == 2
+    assert res_ok.conclui_graduacao is False
 
     # Caso 2: Cálculo I está PENDENTE -> erro cita o nome exato 'Cálculo I'
     service_err = SimulationService(

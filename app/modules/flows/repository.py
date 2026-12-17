@@ -27,6 +27,27 @@ class FlowRepository(BaseRepository):
         )
         return self._many(response)
 
+    def list_base_flows(self) -> list[dict]:
+        response = self._execute(
+            self.db.table("fluxos")
+            .select("*")
+            .eq("eh_modelo_base", True)
+            .order("nome"),
+            "Erro ao listar modelos base de fluxo",
+        )
+        return self._many(response)
+
+    def list_courses_by_ids(self, course_ids: list[UUID]) -> list[dict]:
+        if not course_ids:
+            return []
+        response = self._execute(
+            self.db.table("cursos")
+            .select("id, nome, codigo")
+            .in_("id", [str(item) for item in course_ids]),
+            "Erro ao consultar cursos dos modelos base",
+        )
+        return self._many(response)
+
     def get_flow(self, flow_id: UUID) -> Optional[dict]:
         response = self._execute(
             self.db.table("fluxos").select("*").eq("id", str(flow_id)).limit(1),
@@ -247,6 +268,33 @@ class FlowRepository(BaseRepository):
             "Erro ao listar áreas de interesse do curso",
         )
         return self._many(response)
+
+    def create_area(self, course_id: UUID, name: str) -> dict:
+        response = self._execute(
+            self.db.table("areas_interesse")
+            .insert({"curso_id": str(course_id), "nome": name.strip()})
+            .select("*"),
+            "Erro ao criar área de interesse",
+            unique_detail="Já existe uma área de interesse com esse nome neste curso.",
+        )
+        return self._first(response)  # type: ignore[return-value]
+
+    def update_area(self, area_id: UUID, name: str) -> Optional[dict]:
+        response = self._execute(
+            self.db.table("areas_interesse")
+            .update({"nome": name.strip()})
+            .eq("id", str(area_id))
+            .select("*"),
+            "Erro ao atualizar área de interesse",
+            unique_detail="Já existe uma área de interesse com esse nome neste curso.",
+        )
+        return self._first(response)
+
+    def delete_area(self, area_id: UUID) -> None:
+        self._execute(
+            self.db.table("areas_interesse").delete().eq("id", str(area_id)),
+            "Erro ao excluir área de interesse",
+        )
 
     def list_areas_by_ids(self, area_ids: list[UUID]) -> list[dict]:
         if not area_ids:

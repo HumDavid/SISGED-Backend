@@ -7,6 +7,7 @@ do $$
 declare
     v_curso_id uuid;
     v_fluxo_id uuid;
+    v_modelo_id uuid;
     v_area_ia uuid;
     v_area_eng uuid;
     v_area_redes uuid;
@@ -192,4 +193,28 @@ begin
         (fd_devops, v_area_eng),
         (fd_seg, v_area_redes)
     on conflict do nothing;
+
+    -- 8. Modelo Base publicado da área de Computação (para opção "Carregar Modelo Base" — US03)
+    insert into public.fluxos (
+        curso_id, nome, ingresso, status, eh_modelo_base,
+        max_creditos_semestre, creditos_optativas_minimos
+    )
+    values (
+        v_curso_id, 'Modelo Base SBC — Computação', '2023.1', 'PUBLICADO', true, 20, 4
+    )
+    on conflict (curso_id, nome, ingresso) do update
+        set eh_modelo_base = true,
+            status = 'PUBLICADO'
+    returning id into v_modelo_id;
+
+    insert into public.fluxo_disciplinas (fluxo_id, disciplina_id, semestre, tipo) values
+        (v_modelo_id, d_alg, 1, 'OBRIGATORIA'),
+        (v_modelo_id, d_calc1, 1, 'OBRIGATORIA'),
+        (v_modelo_id, d_log, 1, 'OBRIGATORIA'),
+        (v_modelo_id, d_ed, 2, 'OBRIGATORIA'),
+        (v_modelo_id, d_poo, 2, 'OBRIGATORIA'),
+        (v_modelo_id, d_bd, 3, 'OBRIGATORIA'),
+        (v_modelo_id, d_ia, 4, 'OBRIGATORIA'),
+        (v_modelo_id, d_ml, 5, 'OPTATIVA')
+    on conflict (fluxo_id, disciplina_id) do nothing;
 end $$;

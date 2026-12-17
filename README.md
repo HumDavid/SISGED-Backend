@@ -21,7 +21,7 @@ cp .env.example .env
 
 ### 3. Aplicar migrations no Supabase
 
-Veja as instruções em [`supabase/README.md`](supabase/README.md) para executar `supabase/migrations/0001_initial_schema.sql`, `0002_etapa0_evolucoes.sql` e (opcionalmente) `supabase/seed.sql`.
+Siga a [ordem das migrações](supabase/README.md). A versão atual da API requer as migrações de `0001` a `0004`. Em uma base já atualizada até `0003`, aplique somente [0004_matriculas_atomicas.sql](supabase/migrations/0004_matriculas_atomicas.sql) antes de publicar esta versão do backend.
 
 ### 4. Subir a API em desenvolvimento
 
