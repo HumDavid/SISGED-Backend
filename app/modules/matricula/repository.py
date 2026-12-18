@@ -1,61 +1,60 @@
 from typing import Optional
 from uuid import UUID
 
-from fastapi import HTTPException, status
-from postgrest.exceptions import APIError
-from supabase import Client
+from fastapi import HTTPException
+
+from app.core.config import settings
+from app.core.repository import BaseRepository
 
 
-class EnrollmentRepository:
+_OFFER_FIELDS = "*,horarios:oferta_horarios(*),fluxo_disciplina:fluxo_disciplinas(*,disciplina:disciplinas(*))"
+
+
+class EnrollmentRepository(BaseRepository):
     """Persistence layer for enrollment periods, offers and student enrollments."""
 
-    def __init__(self, db: Client):
-        self.db = db
-
-    @staticmethod
-    def _first(response) -> Optional[dict]:
-        return response.data[0] if response and response.data else None
-
-    @staticmethod
-    def _many(response) -> list[dict]:
-        return response.data if response and response.data else []
-
-    def _execute(self, operation, message: str):
-        try:
-            return operation.execute()
-        except APIError as exc:
-            if exc.code == "23505":
-                raise HTTPException(status_code=409, detail="Já existe um registro com esses dados.")
-            if exc.code == "23503":
-                raise HTTPException(status_code=409, detail="A operação viola um vínculo existente no banco de dados.")
-            if exc.code == "23514":
-                raise HTTPException(status_code=400, detail="Os dados violam uma restrição do banco de dados.")
-            raise HTTPException(status_code=500, detail=f"{message}: {exc.message}")
-
-    # Profiles and flows
-    def get_profile(self, user_id: UUID) -> Optional[dict]:
-        response = self._execute(self.db.table("perfis").select("*").eq("id", str(user_id)).limit(1), "Erro ao consultar perfil")
-        return self._first(response)
-
+    # Flows
     def list_flows_by_course(self, course_id: UUID) -> list[dict]:
-        response = self._execute(self.db.table("fluxos").select("id").eq("curso_id", str(course_id)), "Erro ao listar fluxos do curso")
+        response = self._execute(
+            self.db.table("fluxos").select("id").eq("curso_id", str(course_id)),
+            "Erro ao listar fluxos do curso",
+        )
         return self._many(response)
 
     def get_flow(self, flow_id: UUID) -> Optional[dict]:
-        response = self._execute(self.db.table("fluxos").select("*").eq("id", str(flow_id)).limit(1), "Erro ao consultar fluxo")
+        response = self._execute(
+            self.db.table("fluxos").select("*").eq("id", str(flow_id)).limit(1),
+            "Erro ao consultar fluxo",
+        )
         return self._first(response)
 
     def get_flow_discipline(self, flow_discipline_id: UUID) -> Optional[dict]:
-        response = self._execute(self.db.table("fluxo_disciplinas").select("*").eq("id", str(flow_discipline_id)).limit(1), "Erro ao consultar disciplina do fluxo")
+        response = self._execute(
+            self.db.table("fluxo_disciplinas").select("*").eq("id", str(flow_discipline_id)).limit(1),
+            "Erro ao consultar disciplina do fluxo",
+        )
         return self._first(response)
+
+    def list_all_flow_disciplines(self, flow_id: UUID) -> list[dict]:
+        response = self._execute(
+            self.db.table("fluxo_disciplinas").select("*").eq("fluxo_id", str(flow_id)),
+            "Erro ao listar todas as disciplinas do fluxo",
+        )
+        return self._many(response)
 
     # Periods
     def create_period(self, data: dict) -> dict:
-        response = self._execute(self.db.table("periodos_matricula").insert(data), "Erro ao criar período de matrícula")
+        response = self._execute(
+            self.db.table("periodos_matricula").insert(data),
+            "Erro ao criar período de matrícula",
+        )
         return self._first(response)
 
     def get_period(self, period_id: UUID) -> Optional[dict]:
-        response = self._execute(self.db.table("periodos_matricula").select("*").eq("id", str(period_id)).limit(1), "Erro ao consultar período")
+        response = self._execute(
+            self.db.table("periodos_matricula").select("*").eq("id", str(period_id)).limit(1),
+            "Erro ao consultar período",
+        )
         return self._first(response)
 
     def list_periods(self, flow_id: UUID | None = None) -> list[dict]:
@@ -64,138 +63,236 @@ class EnrollmentRepository:
             query = query.eq("fluxo_id", str(flow_id))
         return self._many(self._execute(query, "Erro ao listar períodos"))
 
-    def set_period_started(self, period_id: UUID, started: bool) -> Optional[dict]:
-        response = self._execute(self.db.table("periodos_matricula").update({"iniciado": started}).eq("id", str(period_id)), "Erro ao atualizar período")
+    def has_other_open_period(self, flow_id: UUID, exclude_period_id: UUID) -> bool:
+        periods = self.list_periods(flow_id)
+        return any(
+            str(p["id"]) != str(exclude_period_id)
+            and bool(p.get("iniciado"))
+            and not p.get("finalizado_em")
+            for p in periods
+        )
+
+    def _rpc_row(self, name: str, args: dict, message: str) -> dict:
+        response = self._execute(self.db.rpc(name, args), message)
+        row = self._first(response)
+        if not row:
+            raise HTTPException(status_code=409, detail="A operação não foi confirmada. Atualize os dados.")
+        return row
+
+    def change_period_state(self, period_id: UUID, started: bool) -> dict:
+        return self._rpc_row(
+            "alterar_estado_periodo_atomico",
+            {"p_periodo_id": str(period_id), "p_iniciar": started, "p_fuso": settings.APP_TIMEZONE},
+            "Erro ao alterar o estado do período",
+        )
+
+    def unschedule_period(self, period_id: UUID) -> dict:
+        return self._rpc_row(
+            "desagendar_periodo", {"p_periodo_id": str(period_id), "p_fuso": settings.APP_TIMEZONE},
+            "Erro ao cancelar o agendamento",
+        )
+
+    def update_period(self, period_id: UUID, data: dict) -> Optional[dict]:
+        response = self._execute(
+            self.db.table("periodos_matricula")
+            .update(data)
+            .eq("id", str(period_id))
+            .eq("iniciado", False)
+            .is_("finalizado_em", "null"),
+            "Erro ao atualizar período de matrícula",
+        )
         return self._first(response)
 
     # Offers and schedules
-    def create_offer(self, period_id: UUID, flow_discipline_id: UUID) -> dict:
-        response = self._execute(self.db.table("ofertas").insert({"periodo_id": str(period_id), "fluxo_disciplina_id": str(flow_discipline_id)}), "Erro ao criar oferta")
-        return self._first(response)
+    def save_offer(
+        self, period_id: UUID, flow_discipline_id: UUID, schedules: list[dict], offer_id: UUID | None = None,
+    ) -> dict:
+        offer = self._rpc_row(
+            "alterar_oferta_atomica",
+            {
+                "p_periodo_id": str(period_id),
+                "p_fluxo_disciplina_id": str(flow_discipline_id),
+                "p_oferta_id": str(offer_id) if offer_id else None,
+                "p_horarios": schedules,
+                "p_excluir": False,
+            },
+            "Erro ao salvar a oferta e seus horários",
+        )
+        saved = self.list_offers_by_ids([UUID(str(offer["id"]))])
+        if not saved:
+            raise HTTPException(status_code=409, detail="A oferta foi removida. Atualize a lista de ofertas.")
+        return self.enrich_offers(saved)[0]
+
+    def delete_offer(self, period_id: UUID, offer_id: UUID) -> None:
+        self._rpc_row(
+            "alterar_oferta_atomica",
+            {
+                "p_periodo_id": str(period_id), "p_oferta_id": str(offer_id),
+                "p_fluxo_disciplina_id": None, "p_horarios": [], "p_excluir": True,
+            },
+            "Erro ao excluir a oferta",
+        )
 
     def get_offer(self, offer_id: UUID) -> Optional[dict]:
-        response = self._execute(self.db.table("ofertas").select("*").eq("id", str(offer_id)).limit(1), "Erro ao consultar oferta")
+        response = self._execute(
+            self.db.table("ofertas").select("*").eq("id", str(offer_id)).limit(1),
+            "Erro ao consultar oferta",
+        )
         return self._first(response)
 
     def list_offers(self, period_id: UUID) -> list[dict]:
-        response = self._execute(self.db.table("ofertas").select("*").eq("periodo_id", str(period_id)), "Erro ao listar ofertas")
+        response = self._execute(
+            self.db.table("ofertas").select(_OFFER_FIELDS).eq("periodo_id", str(period_id)),
+            "Erro ao listar ofertas",
+        )
         return self._many(response)
 
-    def create_schedules(self, offer_id: UUID, schedules: list[dict]) -> list[dict]:
-        if not schedules:
+    def list_offers_by_ids(self, offer_ids: list[UUID]) -> list[dict]:
+        if not offer_ids:
             return []
-        rows = [{**item, "oferta_id": str(offer_id)} for item in schedules]
-        response = self._execute(self.db.table("oferta_horarios").insert(rows), "Erro ao cadastrar horários da oferta")
+        response = self._execute(
+            self.db.table("ofertas").select(_OFFER_FIELDS).in_("id", [str(item) for item in offer_ids]),
+            "Erro ao consultar ofertas em lote",
+        )
         return self._many(response)
-
-    def list_schedules(self, offer_id: UUID) -> list[dict]:
-        response = self._execute(self.db.table("oferta_horarios").select("*").eq("oferta_id", str(offer_id)).order("dia_semana"), "Erro ao listar horários")
-        return self._many(response)
-
-    def delete_offer(self, offer_id: UUID) -> None:
-        self._execute(self.db.table("ofertas").delete().eq("id", str(offer_id)), "Erro ao remover oferta")
 
     # Enrollments
     def get_enrollment(self, student_id: UUID, period_id: UUID) -> Optional[dict]:
-        response = self._execute(self.db.table("matriculas").select("*").eq("aluno_id", str(student_id)).eq("periodo_id", str(period_id)).limit(1), "Erro ao consultar matrícula")
+        response = self._execute(
+            self.db.table("matriculas")
+            .select("*")
+            .eq("aluno_id", str(student_id))
+            .eq("periodo_id", str(period_id))
+            .limit(1),
+            "Erro ao consultar matrícula",
+        )
         return self._first(response)
 
-    def get_enrollment_by_id(self, enrollment_id: UUID) -> Optional[dict]:
-        response = self._execute(self.db.table("matriculas").select("*").eq("id", str(enrollment_id)).limit(1), "Erro ao consultar matrícula")
-        return self._first(response)
-
-    def create_enrollment(self, student_id: UUID, period_id: UUID) -> dict:
-        response = self._execute(self.db.table("matriculas").insert({"aluno_id": str(student_id), "periodo_id": str(period_id), "status": "RASCUNHO"}), "Erro ao criar matrícula")
-        return self._first(response)
+    def save_enrollment(
+        self, student_id: UUID, period_id: UUID, action: str, expected: list[UUID], selected: list[UUID],
+    ) -> dict:
+        return self._rpc_row(
+            "salvar_matricula_atomica",
+            {
+                "p_aluno_id": str(student_id), "p_periodo_id": str(period_id), "p_acao": action,
+                "p_esperadas": [str(oid) for oid in expected], "p_ofertas": [str(oid) for oid in selected],
+                "p_fuso": settings.APP_TIMEZONE,
+            },
+            "Erro ao salvar a matrícula",
+        )
 
     def list_enrollment_items(self, enrollment_id: UUID) -> list[dict]:
-        response = self._execute(self.db.table("matricula_itens").select("*").eq("matricula_id", str(enrollment_id)), "Erro ao consultar itens da matrícula")
+        response = self._execute(
+            self.db.table("matricula_itens").select("*").eq("matricula_id", str(enrollment_id)),
+            "Erro ao consultar itens da matrícula",
+        )
         return self._many(response)
 
-    def add_enrollment_item(self, enrollment_id: UUID, offer_id: UUID) -> dict:
-        response = self._execute(self.db.table("matricula_itens").insert({"matricula_id": str(enrollment_id), "oferta_id": str(offer_id)}), "Erro ao adicionar oferta à matrícula")
-        return self._first(response)
+    def list_enrollments_by_period(self, period_id: UUID) -> list[dict]:
+        response = self._execute(
+            self.db.table("matriculas").select("*").eq("periodo_id", str(period_id)),
+            "Erro ao listar matrículas do período",
+        )
+        return self._many(response)
 
-    def remove_enrollment_item(self, enrollment_id: UUID, offer_id: UUID) -> None:
-        self._execute(self.db.table("matricula_itens").delete().eq("matricula_id", str(enrollment_id)).eq("oferta_id", str(offer_id)), "Erro ao remover oferta da matrícula")
+    def list_enrollment_items_by_enrollments(self, enrollment_ids: list[UUID]) -> list[dict]:
+        if not enrollment_ids:
+            return []
+        response = self._execute(
+            self.db.table("matricula_itens")
+            .select("*")
+            .in_("matricula_id", [str(item) for item in enrollment_ids]),
+            "Erro ao listar itens das matrículas em lote",
+        )
+        return self._many(response)
 
-    def submit_enrollment(self, enrollment_id: UUID, submitted_at: str) -> Optional[dict]:
-        response = self._execute(self.db.table("matriculas").update({"status": "ENVIADA", "enviada_em": submitted_at}).eq("id", str(enrollment_id)).eq("status", "RASCUNHO").select("*"), "Erro ao enviar matrícula")
-        return self._first(response)
-
-    # Data used to validate academic constraints
+    # Academic constraints & student preferences (batch-friendly)
     def get_discipline(self, discipline_id: UUID) -> Optional[dict]:
-        response = self._execute(self.db.table("disciplinas").select("*").eq("id", str(discipline_id)).limit(1), "Erro ao consultar disciplina")
+        response = self._execute(
+            self.db.table("disciplinas").select("*").eq("id", str(discipline_id)).limit(1),
+            "Erro ao consultar disciplina",
+        )
         return self._first(response)
+
+    def list_disciplines_by_ids(self, discipline_ids: list[UUID]) -> list[dict]:
+        if not discipline_ids:
+            return []
+        response = self._execute(
+            self.db.table("disciplinas").select("*").in_("id", [str(item) for item in discipline_ids]),
+            "Erro ao consultar disciplinas em lote",
+        )
+        return self._many(response)
 
     def get_prerequisites(self, flow_id: UUID, flow_discipline_id: UUID) -> list[dict]:
-        response = self._execute(self.db.table("pre_requisitos").select("requisito_id").eq("fluxo_id", str(flow_id)).eq("fluxo_disciplina_id", str(flow_discipline_id)), "Erro ao consultar pré-requisitos")
+        response = self._execute(
+            self.db.table("pre_requisitos")
+            .select("requisito_id")
+            .eq("fluxo_id", str(flow_id))
+            .eq("fluxo_disciplina_id", str(flow_discipline_id)),
+            "Erro ao consultar pré-requisitos",
+        )
+        return self._many(response)
+
+    def list_prerequisites_by_flow(self, flow_id: UUID) -> list[dict]:
+        response = self._execute(
+            self.db.table("pre_requisitos")
+            .select("fluxo_disciplina_id, requisito_id")
+            .eq("fluxo_id", str(flow_id)),
+            "Erro ao listar pré-requisitos do fluxo",
+        )
+        return self._many(response)
+
+    def list_discipline_area_links(self, flow_discipline_ids: list[UUID]) -> list[dict]:
+        if not flow_discipline_ids:
+            return []
+        response = self._execute(
+            self.db.table("fluxo_disciplina_areas")
+            .select("fluxo_disciplina_id, area_id")
+            .in_("fluxo_disciplina_id", [str(item) for item in flow_discipline_ids]),
+            "Erro ao consultar áreas das disciplinas em lote",
+        )
+        return self._many(response)
+
+    def list_areas(self, course_id: UUID) -> list[dict]:
+        response = self._execute(
+            self.db.table("areas_interesse").select("*").eq("curso_id", str(course_id)).order("nome"),
+            "Erro ao listar áreas de interesse",
+        )
         return self._many(response)
 
     def get_student_progress(self, student_id: UUID) -> list[dict]:
-        response = self._execute(self.db.table("progresso_aluno").select("fluxo_disciplina_id,status").eq("aluno_id", str(student_id)), "Erro ao consultar progresso do aluno")
-        return self._many(response)
-
-
-    def list_students_for_automatic_enrollment(
-        self, flow_id: UUID, period_id: UUID, first_semester_ids: set[str]
-    ) -> list[dict]:
-        profiles = self._many(self._execute(
-            self.db.table("perfis").select("id,fluxo_id,papel").eq("fluxo_id", str(flow_id)).eq("papel", "ALUNO"),
-            "Erro ao listar alunos do fluxo",
-        ))
-        eligible = []
-        for profile in profiles:
-            student_id = UUID(profile["id"])
-            progress = self.get_student_progress(student_id)
-            if not progress:
-                eligible.append(profile)
-                continue
-            # Permite retomar uma finalização interrompida antes de enviar a matrícula,
-            # sem incluir alunos que já possuem histórico de outros semestres.
-            enrollment = self.get_enrollment(student_id, period_id)
-            progress_ids = {str(row["fluxo_disciplina_id"]) for row in progress}
-            if (
-                enrollment
-                and enrollment.get("status") == "RASCUNHO"
-                and progress_ids.issubset(first_semester_ids)
-            ):
-                eligible.append(profile)
-        return eligible
-
-    def list_flow_disciplines(self, flow_id: UUID, semester: int) -> list[dict]:
         response = self._execute(
-            self.db.table("fluxo_disciplinas").select("*").eq("fluxo_id", str(flow_id)).eq("semestre", semester),
-            "Erro ao listar disciplinas do semestre",
+            self.db.table("progresso_aluno")
+            .select("fluxo_disciplina_id,status")
+            .eq("aluno_id", str(student_id)),
+            "Erro ao consultar progresso do aluno",
         )
         return self._many(response)
 
-    def list_student_enrollments(self, student_id: UUID, period_id: UUID) -> Optional[dict]:
-        return self.get_enrollment(student_id, period_id)
-
-    def create_student_progress(self, student_id: UUID, flow_discipline_id: UUID) -> None:
-        existing = self._execute(
-            self.db.table("progresso_aluno").select("aluno_id").eq("aluno_id", str(student_id)).eq("fluxo_disciplina_id", str(flow_discipline_id)).limit(1),
-            "Erro ao verificar progresso do aluno",
+    def list_priorities(self, student_id: UUID) -> list[dict]:
+        response = self._execute(
+            self.db.table("prioridades_aluno").select("*").eq("aluno_id", str(student_id)),
+            "Erro ao listar prioridades do aluno",
         )
-        if self._first(existing):
-            return
-        self._execute(
-            self.db.table("progresso_aluno").insert({
-                "aluno_id": str(student_id),
-                "fluxo_disciplina_id": str(flow_discipline_id),
-                "status": "CURSANDO",
-            }),
-            "Erro ao registrar progresso acadêmico",
-        )
+        return self._many(response)
 
-    def get_offer_details(self, offer_id: UUID) -> Optional[dict]:
-        offer = self.get_offer(offer_id)
-        if not offer:
-            return None
-        flow_discipline = self.get_flow_discipline(UUID(offer["fluxo_disciplina_id"]))
-        if flow_discipline:
-            offer["disciplina"] = self.get_discipline(UUID(flow_discipline["disciplina_id"]))
-            offer["fluxo_disciplina"] = flow_discipline
-        offer["horarios"] = self.list_schedules(offer_id)
-        return offer
+    def list_focus_areas(self, student_id: UUID) -> list[dict]:
+        response = self._execute(
+            self.db.table("foco_aluno").select("*").eq("aluno_id", str(student_id)),
+            "Erro ao listar focos do aluno",
+        )
+        return self._many(response)
+
+    @staticmethod
+    def enrich_offers(offers: list[dict]) -> list[dict]:
+        """Normaliza os relacionamentos retornados na própria consulta do PostgREST."""
+        result = []
+        for offer in offers:
+            fd = offer.get("fluxo_disciplina") or {}
+            result.append({
+                **offer,
+                "disciplina": fd.get("disciplina"),
+                "semestre": fd.get("semestre"),
+                "tipo": fd.get("tipo"),
+            })
+        return result

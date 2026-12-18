@@ -1,13 +1,36 @@
-# Setup
+# SISGED-Backend (FastAPI + Supabase)
 
-### 1. Install UV
+API REST do **Sisgedi — Sistema de Gerenciamento de Disciplinas (UECE)**.
+
+## Setup local
+
+### 1. Instalar `uv` e dependências
 
 ```bash
 pip install uv
+uv sync
 ```
 
-### 2. Install project dependencies
+### 2. Configurar variáveis de ambiente
+
+Copie `.env.example` para `.env` e preencha `SUPABASE_URL` e `SUPABASE_KEY` (**service_role**):
 
 ```bash
-uv sync
+cp .env.example .env
+```
+
+### 3. Aplicar migrations no Supabase
+
+A API requer as migrações de `0001` a `0005`. Consulte a [ordem das migrações e a verificação de bases existentes](supabase/README.md). Se a base já recebeu a `0004`, aplique a [migração 0005](supabase/migrations/0005_integridade_e_acesso.sql) antes de atualizar a API. O cadastro de coordenador usa a nova função de aprovação.
+
+### 4. Subir a API em desenvolvimento
+
+```bash
+uv run fastapi dev app/main.py
+```
+
+### 5. Rodar testes automatizados
+
+```bash
+uv run pytest
 ```

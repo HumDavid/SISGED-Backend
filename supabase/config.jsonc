@@ -1,0 +1,20 @@
+{
+  "$schema": "https://supabase.com/schemas/config/v1.json",
+  "project_id": "sisgedi-homologacao",
+  "api": {
+    "enabled": true,
+    "port": 55321,
+    "schemas": ["public"],
+    "auto_expose_new_tables": false
+  },
+  "db": {
+    "port": 55322,
+    "shadow_port": 55320,
+    "major_version": 17,
+    "seed": { "enabled": true, "sql_paths": ["./seed.sql"] }
+  },
+  "auth": {
+    "site_url": "http://127.0.0.1:5173",
+    "additional_redirect_urls": ["http://localhost:5173/redefinir-senha", "http://127.0.0.1:5173/redefinir-senha"]
+  }
+}

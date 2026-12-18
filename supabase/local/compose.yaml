@@ -1,0 +1,98 @@
+# Ambiente descartável exclusivo de homologar.py. Sem volumes persistentes.
+networks:
+  default:
+    internal: true
+  local:
+    driver: bridge
+services:
+  db:
+    image: public.ecr.aws/supabase/postgres:17.12.0.009
+    environment:
+      POSTGRES_PASSWORD: ${TEST_DB_PASSWORD:?}
+      POSTGRES_DB: postgres
+      JWT_SECRET: ${TEST_JWT_SECRET:?}
+      JWT_EXP: "3600"
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d postgres"]
+      interval: 2s
+      timeout: 4s
+      retries: 45
+
+  auth:
+    image: public.ecr.aws/supabase/gotrue:v2.199.0
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      GOTRUE_API_HOST: 0.0.0.0
+      GOTRUE_API_PORT: "9999"
+      API_EXTERNAL_URL: http://127.0.0.1:55321
+      GOTRUE_SITE_URL: http://127.0.0.1:5188
+      GOTRUE_DB_DRIVER: postgres
+      GOTRUE_DB_DATABASE_URL: postgres://supabase_auth_admin:${TEST_DB_PASSWORD}@db:5432/postgres?sslmode=disable
+      GOTRUE_JWT_ADMIN_ROLES: service_role
+      GOTRUE_JWT_AUD: authenticated
+      GOTRUE_JWT_DEFAULT_GROUP_NAME: authenticated
+      GOTRUE_JWT_SECRET: ${TEST_JWT_SECRET}
+      GOTRUE_JWT_EXP: "3600"
+      GOTRUE_DISABLE_SIGNUP: "true"
+      GOTRUE_EXTERNAL_EMAIL_ENABLED: "true"
+      GOTRUE_MAILER_AUTOCONFIRM: "true"
+
+  rest:
+    image: public.ecr.aws/supabase/postgrest:v16.8
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGRST_DB_URI: postgres://authenticator:${TEST_DB_PASSWORD}@db:5432/postgres
+      PGRST_DB_SCHEMAS: public
+      PGRST_DB_ANON_ROLE: anon
+      PGRST_JWT_SECRET: ${TEST_JWT_SECRET}
+      PGRST_DB_EXTRA_SEARCH_PATH: public,extensions
+
+  gateway:
+    image: public.ecr.aws/supabase/kong:2.8.1
+    networks: [default, local]
+    depends_on: [rest, auth]
+    ports:
+      - "127.0.0.1:55321:8000"
+    environment:
+      KONG_DATABASE: "off"
+      KONG_DECLARATIVE_CONFIG: /tmp/kong.yml
+      KONG_DNS_ORDER: LAST,A,CNAME
+      KONG_PLUGINS: cors,key-auth
+      TEST_PUBLIC: ${TEST_PUBLIC:?}
+      TEST_PRIVATE: ${TEST_PRIVATE:?}
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        cat > /tmp/kong.yml <<EOF
+        _format_version: "2.1"
+        consumers:
+          - username: anon
+            keyauth_credentials:
+              - key: "$$TEST_PUBLIC"
+          - username: service_role
+            keyauth_credentials:
+              - key: "$$TEST_PRIVATE"
+        plugins:
+          - name: cors
+          - name: key-auth
+            config:
+              hide_credentials: true
+        services:
+          - name: auth
+            url: http://auth:9999/
+            routes:
+              - name: auth
+                paths: ["/auth/v1/"]
+          - name: rest
+            url: http://rest:3000/
+            routes:
+              - name: rest
+                paths: ["/rest/v1/"]
+        EOF
+        exec /docker-entrypoint.sh kong docker-start

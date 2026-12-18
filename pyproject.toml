@@ -1,10 +1,21 @@
 [project]
 name = "sisged-backend"
 version = "0.1.0"
-description = "Add your description here"
+description = "API backend do Sisgedi — Sistema de Gerenciamento de Disciplinas"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "fastapi[standard]>=0.165.0",
     "supabase>=2.34.1",
+    "tzdata>=2026.6",
 ]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+addopts = "-ra -q"
