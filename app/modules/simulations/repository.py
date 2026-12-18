@@ -2,45 +2,13 @@ from datetime import datetime, timezone
 from typing import Optional
 from uuid import UUID
 
-from fastapi import HTTPException
-from postgrest.exceptions import APIError
-from supabase import Client
+from app.core.repository import BaseRepository
 
 
-class SimulationRepository:
+class SimulationRepository(BaseRepository):
     """Data access for student simulations and simulation preferences."""
 
-    def __init__(self, db: Client):
-        self.db = db
-
-    @staticmethod
-    def _first(response) -> Optional[dict]:
-        return response.data[0] if response and response.data else None
-
-    @staticmethod
-    def _many(response) -> list[dict]:
-        return response.data if response and response.data else []
-
-    def _execute(self, operation, message: str):
-        try:
-            return operation.execute()
-        except APIError as exc:
-            if exc.code == "23505":
-                raise HTTPException(status_code=409, detail="Já existe um registro com esses dados.")
-            if exc.code == "23503":
-                raise HTTPException(status_code=409, detail="A operação viola um vínculo existente no banco de dados.")
-            if exc.code == "23514":
-                raise HTTPException(status_code=400, detail="Os dados violam uma restrição do banco de dados.")
-            raise HTTPException(status_code=500, detail=f"{message}: {exc.message}")
-
-    # User and curriculum
-    def get_profile(self, student_id: UUID) -> Optional[dict]:
-        response = self._execute(
-            self.db.table("perfis").select("*").eq("id", str(student_id)).limit(1),
-            "Erro ao consultar perfil",
-        )
-        return self._first(response)
-
+    # Curriculum
     def get_flow(self, flow_id: UUID) -> Optional[dict]:
         response = self._execute(
             self.db.table("fluxos").select("*").eq("id", str(flow_id)).limit(1),
@@ -52,6 +20,17 @@ class SimulationRepository:
         response = self._execute(
             self.db.table("fluxo_disciplinas").select("*").eq("fluxo_id", str(flow_id)).order("semestre"),
             "Erro ao listar disciplinas do fluxo",
+        )
+        return self._many(response)
+
+    def list_flow_disciplines_by_ids(self, flow_discipline_ids: list[UUID]) -> list[dict]:
+        if not flow_discipline_ids:
+            return []
+        response = self._execute(
+            self.db.table("fluxo_disciplinas")
+            .select("*")
+            .in_("id", [str(item) for item in flow_discipline_ids]),
+            "Erro ao consultar disciplinas do fluxo em lote",
         )
         return self._many(response)
 
@@ -69,26 +48,53 @@ class SimulationRepository:
         )
         return self._first(response)
 
+    def list_disciplines_by_ids(self, discipline_ids: list[UUID]) -> list[dict]:
+        if not discipline_ids:
+            return []
+        response = self._execute(
+            self.db.table("disciplinas").select("*").in_("id", [str(item) for item in discipline_ids]),
+            "Erro ao consultar disciplinas em lote",
+        )
+        return self._many(response)
+
     def get_prerequisites(self, flow_id: UUID, flow_discipline_id: UUID) -> list[dict]:
         response = self._execute(
-            self.db.table("pre_requisitos").select("requisito_id")
-            .eq("fluxo_id", str(flow_id)).eq("fluxo_disciplina_id", str(flow_discipline_id)),
+            self.db.table("pre_requisitos")
+            .select("requisito_id")
+            .eq("fluxo_id", str(flow_id))
+            .eq("fluxo_disciplina_id", str(flow_discipline_id)),
             "Erro ao consultar pré-requisitos",
         )
         return self._many(response)
 
-    def list_areas_for_flow_discipline(self, flow_discipline_id: UUID) -> list[dict]:
-        links = self._execute(
-            self.db.table("fluxo_disciplina_areas").select("area_id")
-            .eq("fluxo_disciplina_id", str(flow_discipline_id)),
-            "Erro ao consultar áreas da disciplina",
+    def list_prerequisites_by_flow(self, flow_id: UUID) -> list[dict]:
+        response = self._execute(
+            self.db.table("pre_requisitos")
+            .select("fluxo_disciplina_id, requisito_id")
+            .eq("fluxo_id", str(flow_id)),
+            "Erro ao listar pré-requisitos do fluxo",
         )
-        result = []
-        for link in self._many(links):
-            area = self.get_area(UUID(link["area_id"]))
-            if area:
-                result.append(area)
-        return result
+        return self._many(response)
+
+    def list_discipline_area_links(self, flow_discipline_ids: list[UUID]) -> list[dict]:
+        if not flow_discipline_ids:
+            return []
+        response = self._execute(
+            self.db.table("fluxo_disciplina_areas")
+            .select("fluxo_disciplina_id, area_id")
+            .in_("fluxo_disciplina_id", [str(item) for item in flow_discipline_ids]),
+            "Erro ao consultar áreas das disciplinas em lote",
+        )
+        return self._many(response)
+
+    def list_areas_by_ids(self, area_ids: list[UUID]) -> list[dict]:
+        if not area_ids:
+            return []
+        response = self._execute(
+            self.db.table("areas_interesse").select("*").in_("id", [str(item) for item in area_ids]),
+            "Erro ao consultar áreas de interesse em lote",
+        )
+        return self._many(response)
 
     def get_area(self, area_id: UUID) -> Optional[dict]:
         response = self._execute(
@@ -128,9 +134,21 @@ class SimulationRepository:
 
     def update_simulation(self, simulation_id: UUID, name: str) -> Optional[dict]:
         response = self._execute(
-            self.db.table("simulacoes").update({"nome": name, "atualizada_em": datetime.now(timezone.utc).isoformat()})
-            .eq("id", str(simulation_id)).select("*"),
+            self.db.table("simulacoes")
+            .update({"nome": name, "atualizada_em": datetime.now(timezone.utc).isoformat()})
+            .eq("id", str(simulation_id))
+            .select("*"),
             "Erro ao atualizar simulação",
+        )
+        return self._first(response)
+
+    def touch_simulation(self, simulation_id: UUID) -> Optional[dict]:
+        response = self._execute(
+            self.db.table("simulacoes")
+            .update({"atualizada_em": datetime.now(timezone.utc).isoformat()})
+            .eq("id", str(simulation_id))
+            .select("*"),
+            "Erro ao atualizar data da simulação",
         )
         return self._first(response)
 
@@ -142,37 +160,82 @@ class SimulationRepository:
 
     def list_simulation_items(self, simulation_id: UUID) -> list[dict]:
         response = self._execute(
-            self.db.table("simulacao_itens").select("*").eq("simulacao_id", str(simulation_id)).order("semestre_simulado"),
+            self.db.table("simulacao_itens")
+            .select("*")
+            .eq("simulacao_id", str(simulation_id))
+            .order("semestre_simulado"),
             "Erro ao listar disciplinas da simulação",
+        )
+        return self._many(response)
+
+    def list_simulation_items_by_simulations(self, simulation_ids: list[UUID]) -> list[dict]:
+        if not simulation_ids:
+            return []
+        response = self._execute(
+            self.db.table("simulacao_itens")
+            .select("*")
+            .in_("simulacao_id", [str(item) for item in simulation_ids])
+            .order("semestre_simulado"),
+            "Erro ao listar disciplinas das simulações em lote",
         )
         return self._many(response)
 
     def add_simulation_item(self, simulation_id: UUID, flow_discipline_id: UUID, semester: int) -> dict:
         response = self._execute(
-            self.db.table("simulacao_itens").insert({
-                "simulacao_id": str(simulation_id),
-                "fluxo_disciplina_id": str(flow_discipline_id),
-                "semestre_simulado": semester,
-            }),
+            self.db.table("simulacao_itens").insert(
+                {
+                    "simulacao_id": str(simulation_id),
+                    "fluxo_disciplina_id": str(flow_discipline_id),
+                    "semestre_simulado": semester,
+                }
+            ),
             "Erro ao adicionar disciplina à simulação",
         )
         return self._first(response)
 
+    def add_simulation_items_batch(self, simulation_id: UUID, items: list[tuple[UUID, int]]) -> list[dict]:
+        if not items:
+            return []
+        payload = [
+            {
+                "simulacao_id": str(simulation_id),
+                "fluxo_disciplina_id": str(fd_id),
+                "semestre_simulado": sem,
+            }
+            for fd_id, sem in items
+        ]
+        response = self._execute(
+            self.db.table("simulacao_itens").insert(payload).select("*"),
+            "Erro ao salvar disciplinas da simulação em lote",
+        )
+        return self._many(response)
+
     def update_simulation_item(self, simulation_id: UUID, flow_discipline_id: UUID, semester: int) -> Optional[dict]:
         response = self._execute(
-            self.db.table("simulacao_itens").update({"semestre_simulado": semester})
+            self.db.table("simulacao_itens")
+            .update({"semestre_simulado": semester})
             .eq("simulacao_id", str(simulation_id))
-            .eq("fluxo_disciplina_id", str(flow_discipline_id)).select("*"),
+            .eq("fluxo_disciplina_id", str(flow_discipline_id))
+            .select("*"),
             "Erro ao atualizar disciplina na simulação",
         )
         return self._first(response)
 
     def delete_simulation_item(self, simulation_id: UUID, flow_discipline_id: UUID) -> None:
         self._execute(
-            self.db.table("simulacao_itens").delete()
+            self.db.table("simulacao_itens")
+            .delete()
             .eq("simulacao_id", str(simulation_id))
             .eq("fluxo_disciplina_id", str(flow_discipline_id)),
             "Erro ao remover disciplina da simulação",
+        )
+
+    def clear_simulation_items(self, simulation_id: UUID) -> None:
+        self._execute(
+            self.db.table("simulacao_itens")
+            .delete()
+            .eq("simulacao_id", str(simulation_id)),
+            "Erro ao limpar disciplinas da simulação",
         )
 
     # Student's current progress
@@ -183,7 +246,7 @@ class SimulationRepository:
         )
         return self._many(response)
 
-    # Preferences used by a future path-planning algorithm
+    # Preferences
     def list_priorities(self, student_id: UUID) -> list[dict]:
         response = self._execute(
             self.db.table("prioridades_aluno").select("*").eq("aluno_id", str(student_id)),
@@ -193,19 +256,26 @@ class SimulationRepository:
 
     def set_priority(self, student_id: UUID, flow_discipline_id: UUID, weight: int) -> dict:
         response = self._execute(
-            self.db.table("prioridades_aluno").upsert({
-                "aluno_id": str(student_id),
-                "fluxo_disciplina_id": str(flow_discipline_id),
-                "peso": weight,
-            }, on_conflict="aluno_id,fluxo_disciplina_id").select("*"),
+            self.db.table("prioridades_aluno")
+            .upsert(
+                {
+                    "aluno_id": str(student_id),
+                    "fluxo_disciplina_id": str(flow_discipline_id),
+                    "peso": weight,
+                },
+                on_conflict="aluno_id,fluxo_disciplina_id",
+            )
+            .select("*"),
             "Erro ao salvar prioridade",
         )
         return self._first(response)
 
     def delete_priority(self, student_id: UUID, flow_discipline_id: UUID) -> None:
         self._execute(
-            self.db.table("prioridades_aluno").delete()
-            .eq("aluno_id", str(student_id)).eq("fluxo_disciplina_id", str(flow_discipline_id)),
+            self.db.table("prioridades_aluno")
+            .delete()
+            .eq("aluno_id", str(student_id))
+            .eq("fluxo_disciplina_id", str(flow_discipline_id)),
             "Erro ao remover prioridade",
         )
 
@@ -218,14 +288,19 @@ class SimulationRepository:
 
     def add_focus_area(self, student_id: UUID, area_id: UUID) -> dict:
         response = self._execute(
-            self.db.table("foco_aluno").upsert({"aluno_id": str(student_id), "area_id": str(area_id)}, on_conflict="aluno_id,area_id"),
+            self.db.table("foco_aluno").upsert(
+                {"aluno_id": str(student_id), "area_id": str(area_id)},
+                on_conflict="aluno_id,area_id",
+            ),
             "Erro ao adicionar área de foco",
         )
         return self._first(response)
 
     def delete_focus_area(self, student_id: UUID, area_id: UUID) -> None:
         self._execute(
-            self.db.table("foco_aluno").delete()
-            .eq("aluno_id", str(student_id)).eq("area_id", str(area_id)),
+            self.db.table("foco_aluno")
+            .delete()
+            .eq("aluno_id", str(student_id))
+            .eq("area_id", str(area_id)),
             "Erro ao remover área de foco",
         )

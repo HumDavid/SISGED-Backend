@@ -1,75 +1,73 @@
 from typing import Optional
 from uuid import UUID
+
 from fastapi import HTTPException, status
-from postgrest.exceptions import APIError
 from supabase import Client
 
+from app.core.repository import BaseRepository
+from app.modules.courses.repository import CursoRepository
 
-class PerfilRepository:
+
+class PerfilRepository(BaseRepository):
     def __init__(self, db: Client):
-        self.db = db
+        super().__init__(db)
         self.table = db.table("perfis")
+        self.cursos = CursoRepository(db)
 
     def buscar_por_id(self, perfil_id: UUID) -> Optional[dict]:
-        try:
-            response = (
-                self.table.select("*")
-                .eq("id", str(perfil_id))
-                .limit(1)
-                .execute()
-            )
-            return response.data[0] if response and response.data else None
-        except APIError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=f"Erro ao consultar perfil no banco: {exc.message}",
-            )
+        return self.get_profile(perfil_id)
 
     def curso_existe(self, curso_id: UUID) -> bool:
-        try:
-            response = (
-                self.db.table("cursos")
-                .select("id")
-                .eq("id", str(curso_id))
-                .limit(1)
-                .execute()
-            )
-            return bool(response and response.data)
-        except APIError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=f"Erro ao consultar curso no banco: {exc.message}",
-            )
+        return self.cursos.buscar_por_id(curso_id) is not None
+
+    def buscar_curso_por_codigo(self, codigo: str) -> Optional[dict]:
+        return self.cursos.buscar_por_codigo(codigo)
+
+    def criar_curso(self, nome: str, codigo: str) -> dict:
+        return self.cursos.criar(nome=nome, codigo=codigo)
+
+    def deletar_curso(self, curso_id: UUID) -> None:
+        self.cursos.deletar(curso_id)
 
     def buscar_fluxo(self, fluxo_id: UUID) -> Optional[dict]:
-        try:
-            response = (
-                self.db.table("fluxos")
-                .select("id, curso_id, status, eh_modelo_base")
-                .eq("id", str(fluxo_id))
-                .limit(1)
-                .execute()
-            )
-            return response.data[0] if response and response.data else None
-        except APIError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=f"Erro ao consultar fluxo no banco: {exc.message}",
-            )
+        response = self._execute(
+            self.db.table("fluxos")
+            .select("id, curso_id, status, eh_modelo_base")
+            .eq("id", str(fluxo_id))
+            .limit(1),
+            "Erro ao consultar fluxo no banco",
+        )
+        return self._first(response)
+
+    def aprovar_primeiro_coordenador(self, perfil_id: UUID) -> Optional[dict]:
+        response = self._execute(
+            self.db.rpc("aprovar_primeiro_coordenador", {"p_perfil_id": str(perfil_id)}),
+            "Erro ao verificar a coordenação do curso",
+        )
+        return self._first(response)
+
+    def listar_coordenadores_pendentes(self, curso_id: UUID) -> list[dict]:
+        response = self._execute(
+            self.table.select("*")
+            .eq("curso_id", str(curso_id))
+            .eq("papel", "COORDENADOR")
+            .eq("aprovado", False)
+            .order("criado_em"),
+            "Erro ao listar solicitações de coordenação pendentes",
+        )
+        return self._many(response)
 
     def aprovar_perfil(self, perfil_id: UUID) -> Optional[dict]:
-        response = (
-            self.db.table("perfis")
-            .update({"aprovado": True})
-            .eq("id", str(perfil_id))
-            .execute()
+        response = self._execute(
+            self.table.update({"aprovado": True}).eq("id", str(perfil_id)).select("*"),
+            "Erro ao aprovar perfil",
         )
-        return response.data[0] if response and response.data else None
+        return self._first(response)
 
     def deletar_usuario(self, perfil_id: UUID) -> None:
-        """Remove o usuário do Auth e o perfil (caso o banco não apague em cascata)."""
+        # A FK perfis.id -> auth.users usa ON DELETE CASCADE. Uma falha no Auth
+        # não deve apagar primeiro o progresso e as matrículas do usuário.
         self.db.auth.admin.delete_user(str(perfil_id))
-        self.db.table("perfis").delete().eq("id", str(perfil_id)).execute()
 
     def criar_usuario_auth(
         self,
@@ -99,7 +97,6 @@ class PerfilRepository:
         user_id = auth_response.user.id
         perfil_criado = self.buscar_por_id(UUID(user_id))
         if not perfil_criado:
-            # Evita deixar uma conta no Auth sem o perfil correspondente caso o trigger falhe.
             self.db.auth.admin.delete_user(str(user_id))
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,

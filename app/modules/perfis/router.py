@@ -1,7 +1,8 @@
 from uuid import UUID
-from fastapi import APIRouter, Depends, Header, HTTPException, status
-from supabase import Client
 
+from fastapi import APIRouter, Depends, status
+
+from app.core.auth import get_current_user
 from app.core.database import supabase
 from app.modules.perfis.repository import PerfilRepository
 from app.modules.perfis.schemas import (
@@ -17,29 +18,6 @@ router = APIRouter(tags=["Perfis"])
 def get_perfil_service() -> PerfilService:
     repository = PerfilRepository(supabase)
     return PerfilService(repository)
-
-
-def get_current_user(authorization: str = Header(..., description="Bearer <access_token>")):
-    """Valida o token JWT do Supabase enviado no header Authorization."""
-    if not authorization.startswith("Bearer "):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Formato de token inválido. Use 'Bearer <token>'.",
-        )
-    token = authorization.split(" ", 1)[1]
-    try:
-        user_response = supabase.auth.get_user(token)
-        if not user_response or not user_response.user:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Token inválido ou expirado.",
-            )
-        return user_response.user
-    except Exception:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Não foi possível validar as credenciais.",
-        )
 
 
 @router.get("/me", response_model=PerfilResponse)
@@ -82,12 +60,44 @@ def cadastrar_coordenador(
     payload: CriarPerfilCoordenadorRequest,
     service: PerfilService = Depends(get_perfil_service),
 ):
-    """Cadastra um novo Coordenador no Auth e cria seu perfil já aprovado."""
+    """
+    Cadastra um novo Coordenador (e opcionalmente cria o curso de forma atômica).
+    Auto-aprova apenas na criação de novo curso ou quando o curso ainda não possui coordenador ativo.
+    """
     return service.criar_perfil_coordenador(
         email=payload.email,
         senha=payload.senha,
         nome=payload.nome,
         curso_id=payload.curso_id,
+        novo_curso=payload.novo_curso,
+    )
+
+
+@router.get(
+    "/perfis/coordenadores/pendentes",
+    response_model=list[PerfilResponse],
+)
+def listar_coordenadores_pendentes(
+    current_user=Depends(get_current_user),
+    service: PerfilService = Depends(get_perfil_service),
+):
+    """Lista cadastros de coordenadores aguardando aprovação no curso do coordenador autenticado."""
+    return service.listar_coordenadores_pendentes(UUID(current_user.id))
+
+
+@router.patch(
+    "/perfis/coordenadores/{perfil_id}/aprovar",
+    response_model=PerfilResponse,
+)
+def aprovar_coordenador_pendente(
+    perfil_id: UUID,
+    current_user=Depends(get_current_user),
+    service: PerfilService = Depends(get_perfil_service),
+):
+    """Aprova um cadastro pendente de coordenador vinculado ao mesmo curso."""
+    return service.aprovar_coordenador(
+        solicitante_id=UUID(current_user.id),
+        perfil_id=perfil_id,
     )
 
 
@@ -97,7 +107,7 @@ def deletar_perfil(
     current_user=Depends(get_current_user),
     service: PerfilService = Depends(get_perfil_service),
 ):
-    """Exclui o próprio perfil ou, se for coordenador, o de um aluno do seu curso."""
+    """Exclui o próprio perfil ou, se for coordenador aprovado, um aluno ou solicitação pendente do seu curso."""
     service.deletar_perfil(
         solicitante_id=UUID(current_user.id),
         perfil_id=perfil_id,
