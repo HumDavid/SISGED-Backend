@@ -19,7 +19,7 @@ app = FastAPI(title="Sisgedi API")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
-        "https://sisged-app-front.vercel.app/", *settings.cors_origins_list,
+        "https://sisged-app-front.vercel.app", *settings.cors_origins_list,
     ],
     allow_credentials=False,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
