@@ -118,7 +118,10 @@ class EnrollmentRepository(BaseRepository):
             },
             "Erro ao salvar a oferta e seus horários",
         )
-        return self.enrich_offers(self.list_offers_by_ids([UUID(str(offer["id"]))]))[0]
+        saved = self.list_offers_by_ids([UUID(str(offer["id"]))])
+        if not saved:
+            raise HTTPException(status_code=409, detail="A oferta foi removida. Atualize a lista de ofertas.")
+        return self.enrich_offers(saved)[0]
 
     def delete_offer(self, period_id: UUID, offer_id: UUID) -> None:
         self._rpc_row(

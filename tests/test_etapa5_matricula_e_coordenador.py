@@ -1,6 +1,8 @@
 from datetime import date, datetime, timedelta, timezone
 from uuid import UUID, uuid4
 
+import pytest
+
 from app.core.auth import get_current_user
 from app.core.config import settings
 from app.main import app
@@ -84,7 +86,8 @@ def test_simulation_invalid_never_returns_one_semester_and_auto_organizes(client
 # ---------------------------------------------------------------------------
 
 
-def test_base_templates_cross_course_import_and_interest_area_crud(client):
+@pytest.mark.parametrize("global_template", [False, True])
+def test_base_templates_cross_course_import_and_interest_area_crud(client, global_template):
     coord_id = uuid4()
     source_course_id = uuid4()
     target_course_id = uuid4()
@@ -103,7 +106,7 @@ def test_base_templates_cross_course_import_and_interest_area_crud(client):
             self.flows = {
                 str(template_id): {
                     "id": str(template_id),
-                    "curso_id": str(source_course_id),
+                    "curso_id": None if global_template else str(source_course_id),
                     "criado_por_id": None,
                     "nome": "Modelo Base SBC",
                     "ingresso": "2025.1",
@@ -226,8 +229,11 @@ def test_base_templates_cross_course_import_and_interest_area_crud(client):
     assert res_list.status_code == 200
     templates = res_list.json()
     assert len(templates) == 1
-    assert templates[0]["curso_nome"] == "Computação SBC"
-    assert templates[0]["curso_codigo"] == "SBC"
+    assert templates[0]["curso_nome"] == (None if global_template else "Computação SBC")
+    assert templates[0]["curso_codigo"] == (None if global_template else "SBC")
+    detail = client.get(f"/api/v1/fluxos-base/{template_id}")
+    assert detail.status_code == 200
+    assert detail.json()["curso_id"] == (None if global_template else str(source_course_id))
     assert templates[0]["total_disciplinas"] == 2
 
     # 2. Importa modelo base de outro curso criando automaticamente disciplinas/áreas equivalentes no curso destino

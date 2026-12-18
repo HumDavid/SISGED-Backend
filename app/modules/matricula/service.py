@@ -325,6 +325,9 @@ class EnrollmentService:
             fd = item.get("fluxo_disciplina") or {}
             if str(fd.get("fluxo_id")) != str(flow_id) or str(item["periodo_id"]) != str(period_id):
                 raise HTTPException(status_code=409, detail="Há uma oferta incompatível com o fluxo do período.")
+            for slot in item.get("horarios") or []:
+                if not (0 <= slot["slot_inicio"] <= slot["slot_fim"] <= 5):
+                    raise HTTPException(status_code=409, detail="Há uma oferta com horário inválido no período.")
             item["semestre"] = fd.get("semestre")
             item["tipo"] = fd.get("tipo")
 
@@ -563,6 +566,8 @@ class EnrollmentService:
     ) -> EnrollmentRecommendationOut:
         flow_id = UUID(str(period["fluxo_id"]))
         ctx = self._load_planner_context(user_id, profile, flow_id)
+        if not 1 <= ctx.max_creditos_semestre <= 100:
+            raise HTTPException(status_code=409, detail="O limite de créditos semestrais do fluxo é inválido.")
         offers = self._list_offers(user_id, period_id, profile, period, ctx)
         planner = CurriculumPlanner(ctx)
         mode: Literal["MELHOR_CAMINHO", "PREFERENCIA_AREA"] = (

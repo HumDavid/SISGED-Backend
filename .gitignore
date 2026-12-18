@@ -2,3 +2,9 @@ __pycache__/
 **/__pycache__/
 /.venv
 /.env
+/.env.*
+!/.env.example
+/.homologacao/
+/.pytest_cache/
+/supabase/.temp/
+/supabase/.branches/

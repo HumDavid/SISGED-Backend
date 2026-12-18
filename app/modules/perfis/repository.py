@@ -39,16 +39,12 @@ class PerfilRepository(BaseRepository):
         )
         return self._first(response)
 
-    def curso_tem_coordenador_aprovado(self, curso_id: UUID) -> bool:
+    def aprovar_primeiro_coordenador(self, perfil_id: UUID) -> Optional[dict]:
         response = self._execute(
-            self.table.select("id")
-            .eq("curso_id", str(curso_id))
-            .eq("papel", "COORDENADOR")
-            .eq("aprovado", True)
-            .limit(1),
-            "Erro ao verificar coordenação ativa do curso",
+            self.db.rpc("aprovar_primeiro_coordenador", {"p_perfil_id": str(perfil_id)}),
+            "Erro ao verificar a coordenação do curso",
         )
-        return self._first(response) is not None
+        return self._first(response)
 
     def listar_coordenadores_pendentes(self, curso_id: UUID) -> list[dict]:
         response = self._execute(
@@ -68,33 +64,10 @@ class PerfilRepository(BaseRepository):
         )
         return self._first(response)
 
-    def definir_aprovacao_perfil(self, perfil_id: UUID, aprovado: bool) -> Optional[dict]:
-        response = self._execute(
-            self.table.update({"aprovado": aprovado}).eq("id", str(perfil_id)).select("*"),
-            "Erro ao atualizar aprovação do perfil",
-        )
-        return self._first(response)
-
     def deletar_usuario(self, perfil_id: UUID) -> None:
-        """
-        Remove primeiro o perfil (validando FKs no banco) e depois a conta no Auth.
-        Se a exclusão no Auth falhar, restaura o registro de perfil para evitar conta órfã.
-        """
-        backup = self.buscar_por_id(perfil_id)
-        self._execute(
-            self.table.delete().eq("id", str(perfil_id)),
-            "Erro ao excluir perfil",
-            fk_detail="Não foi possível excluir o perfil pois existem registros vinculados a ele.",
-        )
-        try:
-            self.db.auth.admin.delete_user(str(perfil_id))
-        except Exception:
-            if backup:
-                try:
-                    self.table.upsert(backup, on_conflict="id").execute()
-                except Exception:
-                    pass
-            raise
+        # A FK perfis.id -> auth.users usa ON DELETE CASCADE. Uma falha no Auth
+        # não deve apagar primeiro o progresso e as matrículas do usuário.
+        self.db.auth.admin.delete_user(str(perfil_id))
 
     def criar_usuario_auth(
         self,

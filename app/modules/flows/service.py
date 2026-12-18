@@ -122,16 +122,16 @@ class FlowService:
         for fd in all_fds:
             count_by_flow[str(fd["fluxo_id"])] += 1
 
-        course_ids = list({UUID(str(r["curso_id"])) for r in rows})
+        course_ids = list({UUID(str(r["curso_id"])) for r in rows if r.get("curso_id")})
         courses_fn = getattr(self.repository, "list_courses_by_ids", lambda _ids: [])
         courses = {str(c["id"]): c for c in courses_fn(course_ids)}
 
         return [
             BaseFlowSummaryOut(
                 id=UUID(str(r["id"])),
-                curso_id=UUID(str(r["curso_id"])),
-                curso_nome=courses.get(str(r["curso_id"]), {}).get("nome"),
-                curso_codigo=courses.get(str(r["curso_id"]), {}).get("codigo"),
+                curso_id=UUID(str(r["curso_id"])) if r.get("curso_id") else None,
+                curso_nome=courses.get(str(r.get("curso_id")), {}).get("nome"),
+                curso_codigo=courses.get(str(r.get("curso_id")), {}).get("codigo"),
                 nome=r["nome"],
                 ingresso=r["ingresso"],
                 status=r["status"],

@@ -99,7 +99,7 @@ class FlowSummaryOut(BaseModel):
 
 class BaseFlowSummaryOut(BaseModel):
     id: UUID
-    curso_id: UUID
+    curso_id: UUID | None
     curso_codigo: str | None = None
     curso_nome: str | None = None
     nome: str
@@ -114,7 +114,8 @@ class FlowOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
-    curso_id: UUID
+    # Modelos globais de bases anteriores podem não ter curso de origem.
+    curso_id: UUID | None
     coordenador_id: UUID | None = None
     criado_por_id: UUID | None = None
     nome: str

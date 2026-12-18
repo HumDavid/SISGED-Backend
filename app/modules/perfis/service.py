@@ -88,10 +88,10 @@ class PerfilService:
                 fluxo_id=fluxo_id,
             )
             return PerfilResponse(**perfil)
-        except AuthApiError as exc:
+        except AuthApiError:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Erro ao criar usuário de autenticação: {exc.message}",
+                detail="Não foi possível criar a conta. Confira os dados de cadastro.",
             )
 
     def criar_perfil_coordenador(
@@ -103,7 +103,6 @@ class PerfilService:
         novo_curso: NovoCursoInput | None = None,
     ) -> PerfilResponse:
         curso_criado_id: UUID | None = None
-        deve_auto_aprovar = False
 
         if novo_curso is not None:
             if self.repository.buscar_curso_por_codigo(novo_curso.codigo):
@@ -117,7 +116,6 @@ class PerfilService:
             )
             curso_criado_id = UUID(str(curso_criado["id"]))
             target_curso_id = curso_criado_id
-            deve_auto_aprovar = True
         else:
             if curso_id is None:
                 raise HTTPException(
@@ -130,8 +128,6 @@ class PerfilService:
                     detail="Curso informado não encontrado.",
                 )
             target_curso_id = curso_id
-            # Só auto-aprova em curso existente quando ainda não há nenhum coordenador aprovado no curso.
-            deve_auto_aprovar = not self.repository.curso_tem_coordenador_aprovado(target_curso_id)
 
         def _rollback_curso() -> None:
             if curso_criado_id is not None:
@@ -149,11 +145,11 @@ class PerfilService:
                 curso_id=target_curso_id,
                 fluxo_id=None,
             )
-        except AuthApiError as exc:
+        except AuthApiError:
             _rollback_curso()
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Erro ao criar usuário de autenticação: {exc.message}",
+                detail="Não foi possível criar a conta. Confira os dados de cadastro.",
             )
         except Exception:
             _rollback_curso()
@@ -161,18 +157,9 @@ class PerfilService:
 
         user_id = UUID(str(perfil["id"]))
 
-        if not deve_auto_aprovar:
-            # Garante que o novo coordenador permaneça pendente até aprovação pelo coordenador atual.
-            if perfil.get("aprovado"):
-                atualizado = self.repository.definir_aprovacao_perfil(user_id, False)
-                if atualizado:
-                    perfil = {**atualizado, "email": perfil.get("email")}
-                else:
-                    perfil["aprovado"] = False
-            return PerfilResponse(**perfil)
-
         try:
-            aprovado = self.repository.aprovar_perfil(user_id)
+            # A própria transação decide se o cadastro fica pendente ou aprovado.
+            aprovado = self.repository.aprovar_primeiro_coordenador(user_id)
         except (APIError, HTTPException):
             aprovado = None
 

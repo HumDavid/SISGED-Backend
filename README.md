@@ -21,7 +21,7 @@ cp .env.example .env
 
 ### 3. Aplicar migrations no Supabase
 
-Siga a [ordem das migrações](supabase/README.md). A versão atual da API requer as migrações de `0001` a `0004`. Em uma base já atualizada até `0003`, aplique somente [0004_matriculas_atomicas.sql](supabase/migrations/0004_matriculas_atomicas.sql) antes de publicar esta versão do backend.
+A API requer as migrações de `0001` a `0005`. Consulte a [ordem das migrações e a verificação de bases existentes](supabase/README.md). Se a base já recebeu a `0004`, aplique a [migração 0005](supabase/migrations/0005_integridade_e_acesso.sql) antes de atualizar a API. O cadastro de coordenador usa a nova função de aprovação.
 
 ### 4. Subir a API em desenvolvimento
 

@@ -100,12 +100,11 @@ def test_coordenador_approval_policy_prevents_existing_course_takeover(client):
             row["aprovado"] = True
             return dict(row)
 
-        def definir_aprovacao_perfil(self, pid: UUID, aprovado: bool):
-            row = self.profiles.get(str(pid))
-            if not row:
-                return None
-            row["aprovado"] = aprovado
-            return dict(row)
+        def aprovar_primeiro_coordenador(self, pid: UUID):
+            row = self.profiles[str(pid)]
+            if self.curso_tem_coordenador_aprovado(UUID(row["curso_id"])):
+                return dict(row)
+            return self.aprovar_perfil(pid)
 
         def listar_coordenadores_pendentes(self, cid: UUID):
             return [
@@ -395,58 +394,20 @@ def test_progresso_repository_falls_back_with_compensating_rollback_when_rpc_mis
     assert restored_payloads[0]["fluxo_disciplina_id"] == str(fd_old)
 
 
-def test_perfil_repository_restores_profile_if_auth_delete_fails():
+def test_perfil_repository_preserves_profile_and_children_if_auth_delete_fails():
     uid = uuid4()
-    curso_id = uuid4()
-    restored = []
-
-    class FakePerfisTable:
-        def __init__(self):
-            self.mode = "select"
-            self.payload = None
-
-        def select(self, *args):
-            self.mode = "select"
-            return self
-
-        def delete(self):
-            self.mode = "delete"
-            return self
-
-        def upsert(self, payload, on_conflict=None):
-            self.mode = "upsert"
-            self.payload = payload
-            return self
-
-        def eq(self, *args):
-            return self
-
-        def limit(self, *args):
-            return self
-
-        def execute(self):
-            if self.mode == "select":
-                return SimpleNamespace(data=[{"id": str(uid), "nome": "Ana", "papel": "ALUNO", "curso_id": str(curso_id)}])
-            if self.mode == "upsert":
-                restored.append(self.payload)
-                return SimpleNamespace(data=[self.payload])
-            return SimpleNamespace(data=[])
 
     class FakeAdmin:
         def delete_user(self, user_id):
+            assert user_id == str(uid)
             raise RuntimeError("falha de rede no GoTrue")
 
-    fake_db = SimpleNamespace(
-        table=lambda name: FakePerfisTable(),
-        auth=SimpleNamespace(admin=FakeAdmin()),
-    )
+    # Um DELETE em perfis também removeria os registros filhos, sem recuperação por upsert.
+    fake_db = SimpleNamespace(table=lambda name: object(), auth=SimpleNamespace(admin=FakeAdmin()))
     repo = PerfilRepository(fake_db)  # type: ignore[arg-type]
     assert isinstance(repo.cursos, CursoRepository)
-
-    with pytest.raises(RuntimeError):
+    with pytest.raises(RuntimeError, match="GoTrue"):
         repo.deletar_usuario(uid)
-    assert len(restored) == 1
-    assert restored[0]["id"] == str(uid)
 
 
 def test_summary_reaches_100_percent_with_optional_elective_pool():

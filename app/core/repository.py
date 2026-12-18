@@ -59,7 +59,7 @@ class BaseRepository:
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail="Os dados violam uma restrição de formato ou integridade do banco de dados.",
                 )
-            logger.error("%s [SQLSTATE=%s]: %s", message, exc.code, exc.message)
+            logger.error("%s [SQLSTATE=%s]", message, exc.code)
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail=f"{message}.",
