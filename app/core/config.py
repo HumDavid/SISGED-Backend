@@ -19,6 +19,8 @@ class Settings(BaseSettings):
     SUPABASE_KEY: str = ""
     CORS_ORIGINS: str = DEFAULT_CORS_ORIGINS
     APP_TIMEZONE: str = "America/Fortaleza"
+    # Chave das rotas administrativas (/api/v1/admin). Vazia = rotas desativadas.
+    ADMIN_API_KEY: str = ""
 
     @property
     def cors_origins_list(self) -> list[str]:
