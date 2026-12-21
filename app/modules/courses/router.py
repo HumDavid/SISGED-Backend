@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from app.core.auth import get_current_user
 from app.core.database import supabase
 from app.modules.courses.repository import CursoRepository
-from app.modules.courses.schemas import CursoCreate, CursoOut
+from app.modules.courses.schemas import CursoOut
 from app.modules.courses.service import CursoService
 from app.modules.flows.repository import FlowRepository
 from app.modules.flows.schemas import FlowSummaryOut
@@ -90,18 +90,6 @@ def buscar_curso_por_id(
 ):
     """Busca um curso específico pelo seu UUID."""
     return service.listar_cursos(id=id)
-
-
-@router.post("", response_model=CursoOut, status_code=status.HTTP_201_CREATED)
-def cadastrar_curso(
-    payload: CursoCreate,
-    current_user=Depends(get_current_user),
-    service: CursoService = Depends(get_curso_service),
-    perfil_repo: PerfilRepository = Depends(get_perfil_repo),
-):
-    """Cadastra um novo curso no sistema (restrito a coordenadores autenticados)."""
-    _require_approved_coordinator(current_user, perfil_repo)
-    return service.cadastrar_curso(nome=payload.nome, codigo=payload.codigo)
 
 
 @router.delete("/{id}", status_code=status.HTTP_204_NO_CONTENT)

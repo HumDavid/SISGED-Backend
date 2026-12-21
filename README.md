@@ -34,3 +34,14 @@ uv run fastapi dev app/main.py
 ```bash
 uv run pytest
 ```
+
+## Cadastro de cursos (administração)
+
+Cursos novos **não** são mais criados no cadastro público nem por coordenadores. Só a administração cria, pelo `/docs`:
+
+1. Defina `ADMIN_API_KEY` no `.env` do servidor (mínimo 32 caracteres; gere com `python -c "import secrets; print(secrets.token_urlsafe(32))"`). Sem a chave, as rotas respondem 503.
+2. Abra `/docs`, clique em **Authorize**, cole a chave no campo **AdminKey** (cabeçalho `X-Admin-Key`).
+3. Use `POST /api/v1/admin/cursos`. Informe também `coordenador` para criar, de forma atômica, a conta do primeiro coordenador já aprovada. Sem `coordenador`, o primeiro coordenador que se cadastrar no curso é aprovado automaticamente.
+4. `DELETE /api/v1/admin/cursos/{id}` remove um curso sem vínculos criado por engano.
+
+Depois, alunos e coordenadores escolhem o curso na tela de cadastro. Os demais coordenadores do curso ficam pendentes até a aprovação por um coordenador do curso.

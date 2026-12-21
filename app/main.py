@@ -5,6 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.core.config import settings
 from app.core.database import get_supabase
+from app.modules.admin.router import router as admin_router
 from app.modules.courses.router import router as cursos_router
 from app.modules.flows.router import base_flows_router, router as flows_router
 from app.modules.matricula.router import router as matriculas_router
@@ -19,10 +20,10 @@ app = FastAPI(title="Sisgedi API")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
-        "https://sisged-app-front.vercel.app/", *settings.cors_origins_list,
+        "https://sisged-app-front.vercel.app", *settings.cors_origins_list,
     ],
     allow_credentials=False,
-    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type"],
 )
 
@@ -30,7 +31,11 @@ app.add_middleware(
 @app.middleware("http")
 async def protect_private_responses(request: Request, call_next):
     response = await call_next(request)
-    if "authorization" in request.headers or request.url.path.startswith("/api/v1/perfis/"):
+    if (
+        "authorization" in request.headers
+        or "x-admin-key" in request.headers
+        or request.url.path.startswith(("/api/v1/perfis/", "/api/v1/admin/"))
+    ):
         response.headers["Cache-Control"] = "no-store"
     return response
 
@@ -67,6 +72,7 @@ def readiness():
 
 
 app.include_router(cursos_router, prefix="/api/v1")
+app.include_router(admin_router, prefix="/api/v1")
 app.include_router(perfis_router, prefix="/api/v1")
 app.include_router(matriculas_router, prefix="/api/v1")
 app.include_router(flows_router, prefix="/api/v1")

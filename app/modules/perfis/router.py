@@ -61,15 +61,15 @@ def cadastrar_coordenador(
     service: PerfilService = Depends(get_perfil_service),
 ):
     """
-    Cadastra um novo Coordenador (e opcionalmente cria o curso de forma atômica).
-    Auto-aprova apenas na criação de novo curso ou quando o curso ainda não possui coordenador ativo.
+    Cadastra um novo Coordenador em um curso existente.
+    Fica aprovado automaticamente só se o curso ainda não tiver coordenador aprovado; caso contrário
+    fica pendente até um coordenador do curso aprová-lo. Cursos novos são criados em `POST /admin/cursos`.
     """
     return service.criar_perfil_coordenador(
         email=payload.email,
         senha=payload.senha,
         nome=payload.nome,
         curso_id=payload.curso_id,
-        novo_curso=payload.novo_curso,
     )
 
 
