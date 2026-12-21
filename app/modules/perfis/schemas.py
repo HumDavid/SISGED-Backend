@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import Literal, Optional
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, model_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
 
 class NovoCursoInput(BaseModel):
@@ -23,19 +23,17 @@ class CriarPerfilAlunoRequest(BaseModel):
 
 
 class CriarPerfilCoordenadorRequest(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True)
+    """Cadastro público de coordenador em um curso JÁ existente.
+
+    Cursos novos são criados somente pela rota administrativa (`POST /api/v1/admin/cursos`).
+    """
+
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
     email: EmailStr
     senha: str = Field(..., min_length=8, description="Senha de acesso ao Supabase Auth (mínimo 8 caracteres)")
     nome: str = Field(..., min_length=2, max_length=150)
-    curso_id: Optional[UUID] = None
-    novo_curso: Optional[NovoCursoInput] = None
-
-    @model_validator(mode="after")
-    def validar_curso_ou_novo_curso(self):
-        if bool(self.curso_id) == bool(self.novo_curso):
-            raise ValueError("Informe exatamente um entre 'curso_id' (curso existente) ou 'novo_curso'.")
-        return self
+    curso_id: UUID
 
 
 class PerfilResponse(BaseModel):

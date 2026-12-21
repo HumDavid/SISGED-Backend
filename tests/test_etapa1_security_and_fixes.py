@@ -43,8 +43,9 @@ def test_openapi_has_bearer_security_and_response_models():
 
 
 def test_cursos_post_and_delete_require_auth_and_coordinator_rbac(client):
-    # Sem token -> 401
-    res_unauth = client.post("/api/v1/cursos", json={"nome": "Computação", "codigo": "CC"})
+    # A criação de curso saiu da API pública: agora só existe em /api/v1/admin/cursos.
+    assert client.post("/api/v1/cursos", json={"nome": "Computação", "codigo": "CC"}).status_code == 405
+    res_unauth = client.delete(f"/api/v1/cursos/{uuid4()}")
     assert res_unauth.status_code == 401
     assert "Bearer" in res_unauth.headers.get("www-authenticate", "")
 
@@ -79,16 +80,10 @@ def test_cursos_post_and_delete_require_auth_and_coordinator_rbac(client):
     app.dependency_overrides[get_curso_service] = lambda: fake_service
     app.dependency_overrides[get_perfil_repo] = lambda: fake_repo
 
-    # Aluno tentando criar curso -> 403
     app.dependency_overrides[get_current_user] = lambda: make_fake_user(student_id)
-    assert client.post("/api/v1/cursos", json={"nome": "Física", "codigo": "FIS"}).status_code == 403
+    assert client.delete(f"/api/v1/cursos/{course_id}").status_code == 403
 
-    # Coordenador aprovado criando curso -> 201
     app.dependency_overrides[get_current_user] = lambda: make_fake_user(coord_id)
-    res_ok = client.post("/api/v1/cursos", json={"nome": "Física", "codigo": "fis"})
-    assert res_ok.status_code == 201
-    assert res_ok.json()["codigo"] == "FIS"
-
     # Coordenador tentando excluir curso de OUTRO curso -> 403
     assert client.delete(f"/api/v1/cursos/{other_course_id}").status_code == 403
 
@@ -101,26 +96,21 @@ def test_cursos_post_and_delete_require_auth_and_coordinator_rbac(client):
 # 2. Cadastro transacional Coordenador + Novo Curso e validação de Modelo Base
 # ---------------------------------------------------------------------------
 
-def test_perfil_coordenador_schema_requires_exactly_one_course_source():
+def test_perfil_coordenador_schema_requires_existing_course_and_rejects_new_course():
     with pytest.raises(ValidationError):
         CriarPerfilCoordenadorRequest(email="a@uece.br", senha="password123", nome="Ana")
 
+    # O cadastro público não cria mais cursos.
     with pytest.raises(ValidationError):
         CriarPerfilCoordenadorRequest(
             email="a@uece.br",
             senha="password123",
             nome="Ana",
-            curso_id=uuid4(),
-            novo_curso=NovoCursoInput(nome="Computação", codigo="CC"),
+            novo_curso={"nome": "Computação", "codigo": "CC"},
         )
 
     with pytest.raises(ValidationError):
-        CriarPerfilCoordenadorRequest(
-            email="a@uece.br",
-            senha="short",
-            nome="Ana",
-            curso_id=uuid4(),
-        )
+        CriarPerfilCoordenadorRequest(email="a@uece.br", senha="short", nome="Ana", curso_id=uuid4())
 
 
 def test_criar_perfil_coordenador_rolls_back_new_course_on_auth_failure():
